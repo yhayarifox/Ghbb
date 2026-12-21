@@ -460,7 +460,7 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
         DSLOG("inject: dlsym(ds_injector_entry) -> %#llx", entry);
         if (entry) {
             uint64_t ret = do_remote_call_stable_addr(8000, entry, "ds_injector_entry",
-                                                      handle, 0, 0, 0, 0, 0, 0);
+                                                      handle, 0, 0, 0, 0, 0, 0, 0);
             DSLOG("inject: entry returned %#llx", ret);
         }
     }
