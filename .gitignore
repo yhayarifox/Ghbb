@@ -1,0 +1,10 @@
+build/
+build-*/
+DerivedData/
+*.ipa
+.DS_Store
+.openhands/
+dylib/monite/.theos/
+dylib/monite/packages/
+__pycache__/
+*.pyc
