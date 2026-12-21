@@ -6,7 +6,6 @@
 #import "DSInjector.h"
 
 #import <dlfcn.h>
-#import <libproc.h>
 #import <mach-o/dyld.h>
 #import <stdlib.h>
 #import <sys/stat.h>
@@ -22,6 +21,13 @@
 #import "../kpf/patchfinder.h"
 #import "../utils/sandbox.h"
 #import "../LogTextView.h"
+
+// The iOS SDK does not ship <libproc.h>, but libproc's proc_pidpath() is
+// present on device. Declare the single symbol we need.
+#ifndef PROC_PIDPATHINFO_MAXSIZE
+#define PROC_PIDPATHINFO_MAXSIZE (4 * 1024)
+#endif
+extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 
 #define DSLOG(fmt, ...)                                                        \
     do {                                                                       \
