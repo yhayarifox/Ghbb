@@ -37,7 +37,7 @@ review the report first.
 
 ## Current result (OB55 → OB56)
 
-`46/49` methods resolved. Unresolved: `GetLocalPlayer`, `Player_TakeDamage`,
+`48/49` methods resolved. Unresolved: `GetLocalPlayer`, `Player_TakeDamage`,
 `SilentAim_VTableMethod` — all three belong to classes whose names are
 obfuscated per build, so shape matching is ambiguous. The fix is class
 fingerprinting from `dump.cs` (field offsets/types are name-independent), which

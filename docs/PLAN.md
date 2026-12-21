@@ -111,7 +111,7 @@ Run the chain, inject into Free Fire, read the log:
   project did for SpringBoard (fix15/fix16/fix17 lessons apply).
 
 **Phase 3 — payload (Monite → OB56).**
-`tools/offsets_migrate` already resolves **46/49** method offsets from the OB55
+`tools/offsets_migrate` already resolves **48/49** method offsets from the OB55
 dump to the OB56 dump. Remaining: three obfuscated-class symbols
 (`GetLocalPlayer`, `Player_TakeDamage`, `SilentAim_VTableMethod`) need class
 fingerprinting (field-layout matching against `dump.cs`), plus a review of the

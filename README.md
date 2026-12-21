@@ -41,7 +41,7 @@ python3 tools/offsets_migrate/migrate_offsets.py \
 
 The tool resolves method RVAs through il2cppdumper's `script.json`
 (old RVA → `class$$method` → new RVA) and reports field offsets for review.
-Current status against the OB56 dump: **46/49 methods resolved**; the three
+Current status against the OB56 dump: **48/49 methods resolved**; the three
 obfuscated-class symbols need class fingerprinting.
 
 ## Status

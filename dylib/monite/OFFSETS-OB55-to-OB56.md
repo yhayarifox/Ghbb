@@ -13,7 +13,7 @@
 | `get_maxHP` | method | `0x5613110` `COW.GamePlay.Player$$get_MaxHP` | `0x5af5b4c` | exact name+signature |
 | `get_IsDieing` | method | `0x561c768` `COW.GamePlay.Player$$get_IsDieing` | `0x5b03378` | exact name+signature |
 | `get_IsVisible` | method | `0x563b10c` `COW.GamePlay.Player$$IsVisible` | `0x5b21214` | exact name+signature |
-| `GetLocalPlayer` | method | `0x5969054` `COW.GamePlay.JMAGGLCNGIG$$IKKLCLKFBHM` | — | unresolved |
+| `GetLocalPlayer` | method | `0x5969054` `COW.GamePlay.JMAGGLCNGIG$$IKKLCLKFBHM` | `0x5e5b124` | type flow via COW.GamePlay.HGLGCJPLLHH + ordinal 0/2 |
 | `CurrentMatch` | method | `0x591b898` `COW.GameFacade$$CurrentMatch` | `0x5db7f50` | unique name (signature changed) |
 | `Camera_main` | method | `0x8cff0b4` `UnityEngine.Camera$$get_main` | `0x8d444b8` | exact name+signature |
 | `GetRotation` | method | `0x8d6c5b4` `UnityEngine.Transform$$get_rotation` | `0x8daa22c` | exact name+signature |
@@ -58,7 +58,7 @@
 | `TransformNode` | method | `0x6b4964c` `GCommon.TransformNode$$get_transform` | `0x714d934` | exact name+signature |
 | `get_gameObject` | method | `0x8d59c7c` `UnityEngine.Component$$get_gameObject` | `0x8d9aa70` | exact name+signature |
 | `get_HeadCollider` | method | `0x5634f3c` `COW.GamePlay.Player$$get_HeadCollider` | `0x5b1a3a8` | exact name+signature |
-| `Player_TakeDamage` | method | `0x56a8c10` `COW.GamePlay.Player$$TakeDamage` | — | unresolved |
+| `Player_TakeDamage` | method | `0x56a8c10` `COW.GamePlay.Player$$TakeDamage` | `0x5b923dc` | overload by return type + arg count |
 | `GameFacade_Send` | method | `0x5926d78` `COW.GameFacade$$Send` | `0x5dc3244` | exact name+signature |
 | `get_CurHP` | method | `0x56aa7c8` `COW.GamePlay.Player$$get_CurHP` | `0x5b93e38` | exact name+signature |
 | `get_realtimeSinceStartup` | method | `0x8d667ec` `UnityEngine.Time$$get_realtimeSinceStartup` | `0x8da5150` | exact name+signature |
@@ -77,7 +77,7 @@
 | `Player_AnimSystem` | field | `0x760` | — | field offset — assumed stable, verify against dump.cs |
 | `RaycastHit_GetCollider` | method | `0x8df0730` `UnityEngine.RaycastHit$$get_collider` | `0x8e1eec8` | exact name+signature |
 | `IsLocalObservered` | method | `0x5614fcc` `COW.GamePlay.Player$$IsLocalObservered` | `0x5af7b8c` | exact name+signature |
-| `SilentAim_VTableMethod` | method | `0x5c59b94` `COW.GamePlay.MDPBNKPCGNG$$IONEHPNFAJD` | — | unresolved |
+| `SilentAim_VTableMethod` | method | `0x5c59b94` | — | unused in dylib source — no need to migrate |
 
-Methods resolved: **46/49**
+Methods resolved: **48/49**
 Field offsets reported for review: **27**

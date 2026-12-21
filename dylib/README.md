@@ -34,18 +34,17 @@ python3 tools/offsets_migrate/migrate_offsets.py \
   --out dylib/monite/OFFSETS-OB55-to-OB56.md
 ```
 
-Result: 46/49 method offsets resolved automatically. The three that need
-structural matching are listed at the end of the generated report:
+Result: 48/49 method offsets resolved; the remaining one is unused in the
+source. The two hard cases are solved structurally:
 
-| symbol | old symbol | why unresolved |
-|---|---|---|
-| `GetLocalPlayer` | `COW.GamePlay.JMAGGLCNGIG$$IKKLCLKFBHM` | obfuscated class name changes per build |
-| `Player_TakeDamage` | `COW.GamePlay.Player$$TakeDamage` | overloaded method, signature embeds obfuscated types |
-| `SilentAim_VTableMethod` | `COW.GamePlay.MDPBNKPCGNG$$IONEHPNFAJD` | obfuscated class name changes per build |
+| symbol | resolution |
+|---|---|
+| `GetLocalPlayer` | class obfuscated per build. `GameFacade.CurrentMatch` returns the match class, so the new return type (`COW.GamePlay.HGLGCJPLLHH`) identifies it; the method is the first of the two `Player*`-returning no-arg methods, in both builds. Result `0x5e5b124`. |
+| `Player_TakeDamage` | overloaded; picked by return type (`int32_t`) and argument count (10). Result `0x5b923dc`. |
+| `SilentAim_VTableMethod` | declared but never referenced — nothing to migrate. |
 
-The next step for those three is class fingerprinting: match the old class's
-field layout (name-independent offsets and types from `dump.cs`) against the
-new dump, then take the method with the same ordinal/shape.
+Remaining verification: the 27 field offsets are assumed layout-stable and
+still need a `dump.cs` check, and every value needs a device run.
 
 ## Entry point
 
