@@ -40,6 +40,9 @@ final class MizzeGameBackend: MizzeToggleBackend {
         else { throw MizzeToggleError.invalidPayload }
         let injector = try checkedInjector()
         try injector.inject([payload], shouldPersist: false)
+        // A modified binary with a stale CodeDirectory launches and then dies
+        // with SIGBUS on the first page fault; refuse to report success then.
+        try injector.verifyInjectionSignatures()
     }
 
     func disableAll() throws {
