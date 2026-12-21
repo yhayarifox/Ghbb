@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x injector/devkit/build-injector.sh
-          bash injector/devkit/build-injector.sh dylib/monite/packages/Monite.dylib 2>&1 | tee build-injector.log
+          bash injector/devkit/build-injector.sh "$GITHUB_WORKSPACE/dylib/monite/packages/Monite.dylib" 2>&1 | tee build-injector.log
 
       - name: Upload build log
         if: always()

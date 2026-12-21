@@ -4,11 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DYLIB="${1:-}"
-if [ -z "$DYLIB" ] || [ ! -f "$DYLIB" ]; then
+if [ -z "${1:-}" ] || [ ! -f "$1" ]; then
   echo "usage: $0 <Monite.dylib>" >&2
   exit 2
 fi
+DYLIB="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+
 
 mkdir -p build
 HASH=$(python3 - "$DYLIB" <<'PY'
