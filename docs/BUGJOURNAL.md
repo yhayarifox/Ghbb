@@ -125,3 +125,76 @@ that panicked.
 Lesson: a kernel write is only as safe as the offset's provenance. Offsets
 copied from a header must be device-verified before they ship, and a
 data-only exploit still needs the socket park path on every exit route.
+
+## BUG-006 — "Not completed / could not confirm the injected dylib link" (2026-12-22)
+
+Manifest: the 1.0.0 injector copied `Monite.dylib` into the game and the game
+loaded it, yet Enable ended with `Not completed — Could not confirm the injected
+dylib link.`
+
+Root cause: `hasLiveLink` walked load commands from the launcher
+(`FreeFire.app/FreeFire`). Unity apps load `UnityFramework` through `dlopen`, so
+the launcher's LC list does not reach the framework that actually got the
+`@rpath/Monite.dylib` command, and the walk ended with `false`.
+
+Fix (1.1.0): the check enumerates the launcher plus every `*.dylib` /
+`UnityFramework` under `Frameworks/` and matches the load-command basename.
+Status: FIXED-UNVERIFIED (needs the next device run).
+
+Lesson: "is it injected" must be answered from the image that was patched, not
+from the launcher's graph.
+
+## BUG-007 — CydiaSubstrate.framework copied into the game (2026-12-22)
+
+Manifest: the 1.0.0 injector put `CydiaSubstrate.framework` into
+`FreeFire.app/Frameworks/` although Monite links no substrate.
+
+Root cause: `injectDylibsAndFrameworks` always ran `prepareSubstrate()` and
+always rewrote `libsubstrate.dylib` load commands.
+
+Fix (1.1.0): substrate is prepared and injected only when a payload actually
+links `libsubstrate.dylib`/`CydiaSubstrate`. Monite does not, so the game bundle
+now receives the payload alone.
+Status: FIXED-UNVERIFIED.
+
+## BUG-008 — Free Fire SIGBUS on match entry with the injected dylib (2026-12-21/22)
+
+Manifest: three crash logs, all identical:
+`FreeFire-2026-12-21-021754`, `-091004`, `-091337` (iPhone 12 / 16.6 / FF
+1.135.1). `EXC_BAD_ACCESS / SIGBUS`, subtype `UNKNOWN_0x32`, `ESR 0x82000007`
+(instruction abort, translation fault level 3), `PC == FAR ==
+UnityFramework+0x71f8728`, same call chain (`0x71f8728 ← 0x71fcfec ← 0x71fd6b8
+← 0x8bf10b0 ← 0xa07aaf0 ← 0xa07aa28 ← 0xa02c9e8 ← 0xa0410c4 ← pthread_start`),
+faulting thread is an unnamed Unity worker, process had lived 116 s.
+
+Reading:
+- The PC page is inside UnityFramework `__TEXT` (region
+  `0x10e5b4000-0x119640000`), so the address is mapped but the page cannot be
+  paged in — the kernel rejected it. On iOS that is `cs_invalid_page()`, i.e. a
+  page that does not match the CodeDirectory, delivered as SIGBUS. It is the
+  same signature the legacy project recorded in BUG-223 for modified text pages.
+- The fault address is identical across three launches, so it is not a data
+  write corrupting a pointer; it is a fixed code page that cannot be faulted in.
+- Monite itself does not patch code: `Cheat/patch.mm` has a `vm()` writer that
+  no caller uses, and the dylib has no substrate/ptrace/stealth hooks, so the
+  dylib is not writing into `__TEXT`.
+
+Prime suspect: TrollFools modified the target with `insert_dylib` and then
+skipped `ldid` (`cmdPseudoSign` returns early when a signature already exists),
+leaving the App Store CodeDirectory to describe a file it no longer matches.
+`ct_bypass` runs afterwards and does rewrite code slot hashes, which is why this
+is a suspect rather than a proven cause.
+
+Changes in 1.1.0:
+1. the target is always re-signed (`cmdPseudoSign(force: true)`) before
+   `ct_bypass`, with `get-task-allow`, `dynamic-codesigning`,
+   `com.apple.private.cs.debugger` and `platform-application` merged into its
+   entitlements, so the kernel treats the process as debuggable;
+2. the injector verifies sampled SHA-1/SHA-256 CodeDirectory page hashes of the
+   launcher and of UnityFramework after injection and refuses to report success
+   when the signature does not cover the file.
+
+Status: OPEN. Next data point needed: eject → relaunch → enter a match with the
+game unmodified. If that also crashes, the binary/install is broken (TrollStore
+decrypted dump) and the injection is innocent; if it is clean, re-inject with
+1.1.0 and compare.
