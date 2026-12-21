@@ -1,0 +1,9 @@
+Package: com.blacksword.injector
+Name: BlackSword Injector
+Version: 1.0.0
+Section: Applications
+Depends: firmware (>= 14.0)
+Architecture: iphoneos-arm
+Author: BlackSword
+Maintainer: BlackSword
+Description: Single-button dylib injector for com.dts.freefireth (TrollFools engine).

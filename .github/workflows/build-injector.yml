@@ -1,0 +1,91 @@
+name: "build BlackSword Injector (TrollFools engine)"
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - 'injector/**'
+      - 'dylib/monite/**'
+      - '.github/workflows/build-injector.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  payload:
+    name: Build Monite.dylib payload
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Theos & iOS toolchain
+        uses: Randomblock1/theos-action@v1
+
+      - name: Build Monite.dylib
+        run: |
+          set -euo pipefail
+          cd dylib/monite
+          make clean package FINALPACKAGE=1 FOR_RELEASE=1
+          mkdir -p packages
+          if [ ! -f packages/Monite.dylib ]; then
+            find .theos/obj .theos/_ -name "Monite.dylib" -exec cp {} packages/Monite.dylib \; -quit || true
+          fi
+          test -f packages/Monite.dylib
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -S packages/Monite.dylib
+          fi
+          ls -lh packages/
+
+      - name: Upload payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: monite-dylib
+          path: dylib/monite/packages/Monite.dylib
+          if-no-files-found: error
+
+  injector:
+    name: Build & sign BlackSword Injector
+    needs: payload
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch Monite.dylib
+        uses: actions/download-artifact@v4
+        with:
+          name: monite-dylib
+          path: dylib/monite/packages
+
+      - name: Install ldid
+        run: |
+          set -euo pipefail
+          if ! command -v ldid >/dev/null 2>&1; then
+            brew install ldid
+          fi
+
+      - name: Build .tipa
+        run: |
+          set -euo pipefail
+          chmod +x injector/devkit/build-injector.sh
+          bash injector/devkit/build-injector.sh dylib/monite/packages/Monite.dylib 2>&1 | tee build-injector.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build-injector.log
+          if-no-files-found: ignore
+
+      - name: Upload .tipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: blacksword-injector-tipa
+          path: injector/build/BlackSword-Injector.tipa
+          if-no-files-found: error
