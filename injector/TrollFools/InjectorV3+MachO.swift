@@ -11,11 +11,32 @@ import OrderedCollections
 
 extension InjectorV3 {
     func hasLiveLink(to target: URL) throws -> Bool {
-        try MizzeLiveLinks.contains(from: executableURL, target: target) { file in
-            // Do not use linkedDylibsRecursivelyOfMachO here: it intentionally
-            // reads pre-injection backups when selecting an injection target.
-            try loadedDylibsOfMachO(file).compactMap { resolveLoadCommand($0) }
+        // Walk every Mach-O the bundle actually loads instead of resolving
+        // paths from the launcher: Unity apps dlopen UnityFramework, so its
+        // load commands are not reachable from the main executable's list.
+        let wanted = target.lastPathComponent.lowercased()
+        for candidate in try injectionCandidates() {
+            let names = (try? loadedDylibsOfMachO(candidate)) ?? []
+            if names.contains(where: { $0.lowercased().hasSuffix("/" + wanted) }) {
+                return true
+            }
         }
+        return false
+    }
+
+    private func injectionCandidates() throws -> [URL] {
+        var urls: [URL] = [executableURL]
+        let enumerator = FileManager.default.enumerator(
+            at: frameworksDirectoryURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        )
+        while let url = enumerator?.nextObject() as? URL {
+            if url.pathExtension == "dylib" || url.lastPathComponent == "UnityFramework" {
+                urls.append(url)
+            }
+        }
+        return urls
     }
 
     func isMachO(_ target: URL) -> Bool {

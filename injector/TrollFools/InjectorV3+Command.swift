@@ -142,7 +142,7 @@ extension InjectorV3 {
                 try throwCommandFailure("ldid", reason: receipt.terminationReason)
             }
 
-            let xmlContent = receipt.stdout
+            let xmlContent = InjectorEntitlementOverlay.augment(receipt.stdout)
             let xmlURL = temporaryDirectoryURL
                 .appendingPathComponent("\(UUID().uuidString)_\(target.lastPathComponent)")
                 .appendingPathExtension("xml")
@@ -260,7 +260,11 @@ extension InjectorV3 {
     fileprivate static let ctBypassBinaryURL = findExecutable("ct_bypass")
 
     func cmdCoreTrustBypass(_ target: URL, teamID: String) throws {
-        try cmdPseudoSign(target)
+        // Always re-sign: the Mach-O was modified by insert_dylib, so the
+        // CodeDirectory hashes from the App Store signature no longer describe
+        // the file. A stale signature makes every newly faulted __TEXT page
+        // fail cs_invalid_page() -> SIGBUS inside the game.
+        try cmdPseudoSign(target, force: true)
         let retCode = try Execute.rootSpawn(binary: Self.ctBypassBinaryURL.path, arguments: [
             "-r", "-i", target.path, "-t", teamID,
         ], ddlog: logger)
@@ -369,5 +373,35 @@ extension InjectorV3 {
             }
         }
         fatalError("Unable to locate executable \(name)")
+    }
+}
+
+
+/// The injected payload reads and writes the game's memory in-process. A
+/// modified code page is only executable when the kernel treats the process as
+/// debuggable (CS_DEBUGGED), so these keys are merged into the target's own
+/// entitlements before it is re-signed.
+enum InjectorEntitlementOverlay {
+    static let extra: [String: Any] = [
+        "get-task-allow": true,
+        "dynamic-codesigning": true,
+        "com.apple.private.cs.debugger": true,
+        "platform-application": true,
+    ]
+
+    static func augment(_ xml: String) -> String {
+        var plist: [String: Any] = [:]
+        if let data = xml.data(using: .utf8),
+           let object = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+           let parsed = object as? [String: Any] {
+            plist = parsed
+        }
+        for (key, value) in extra where plist[key] == nil {
+            plist[key] = value
+        }
+        guard let output = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else {
+            return xml
+        }
+        return String(decoding: output, as: UTF8.self)
     }
 }

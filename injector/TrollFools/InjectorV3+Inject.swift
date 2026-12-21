@@ -65,12 +65,14 @@ extension InjectorV3 {
             return
         }
 
-        try assetURLs.forEach {
-            try standardizeLoadCommandDylibToSubstrate($0)
-            try applyCoreTrustBypass($0)
-        }
+        let needsSubstrate = try assetURLs.contains { try assetRequiresSubstrate($0) }
 
-        let substrateFwkURL = try prepareSubstrate()
+        if needsSubstrate {
+            try assetURLs.forEach { try standardizeLoadCommandDylibToSubstrate($0) }
+        }
+        try assetURLs.forEach { try applyCoreTrustBypass($0) }
+
+        let substrateFwkURL = needsSubstrate ? try prepareSubstrate() : nil
         guard let targetMachO = try locateAvailableMachO() else {
             DDLogError("All Mach-Os are protected", ddlog: logger)
 
@@ -79,7 +81,7 @@ extension InjectorV3 {
 
         DDLogInfo("Best matched Mach-O is \(targetMachO.path)", ddlog: logger)
 
-        let resourceURLs: [URL] = [substrateFwkURL] + assetURLs
+        let resourceURLs: [URL] = (substrateFwkURL.map { [$0] } ?? []) + assetURLs
         try makeAlternate(targetMachO)
         do {
             try copyfiles(resourceURLs)
@@ -126,6 +128,14 @@ extension InjectorV3 {
         try cmdChangeOwnerToInstalld(fwkURL, recursively: true)
 
         return fwkURL
+    }
+
+    fileprivate func assetRequiresSubstrate(_ assetURL: URL) throws -> Bool {
+        let machO = checkIsBundle(assetURL) ? try locateExecutableInBundle(assetURL) : assetURL
+        return try loadedDylibsOfMachO(machO).contains {
+            let lower = $0.lowercased()
+            return lower.hasSuffix("/libsubstrate.dylib") || lower.hasSuffix("/cydiaSubstrate")
+        }
     }
 
     fileprivate func standardizeLoadCommandDylibToSubstrate(_ assetURL: URL) throws {
