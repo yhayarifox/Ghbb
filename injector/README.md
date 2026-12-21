@@ -1,38 +1,31 @@
-# TrollFools
+# BlackSword Injector (TrollFools engine)
 
-[now-on-havoc]: https://havoc.app/package/trollfools
+Single-button injector for `com.dts.freefireth`. It is a rebranded fork of
+`okphong582-png/33e` → `apps/trollfools-mizze` (commit `a6eac52`, branch
+`codex/mizze-trollfools-toggle`), which is itself a fork of
+[Lessica/TrollFools](https://github.com/Lessica/TrollFools).
 
-[<img width="150" src="https://docs.havoc.app/img/badges/get_square.svg" />][now-on-havoc]
+What it does:
 
-In-place tweak injection with insert_dylib and ChOma.  
-Proudly written in SwiftUI.  
+1. Locates Free Fire through `LSApplicationProxy` and refuses any other bundle.
+2. Verifies the bundled `BlackSwordPayload.zip` against the SHA-256 pinned in
+   `Info.plist` (`BlackSwordPayloadSHA256`).
+3. Unpacks `Monite.dylib` into `FreeFire.app/Frameworks/` and adds the load
+   command with the bundled `insert_dylib`/`optool`, re-signing with `ldid`.
+4. "Disable" calls `ejectAll(shouldDesist:)`, which removes only the plugins
+   TrollFools recognises — never the game's own frameworks.
 
-Expected to work on all iOS versions supported by opa334’s TrollStore (i.e. iOS 14.0 - 17.0).
+Requirements: the game must be installed by **TrollStore** (writable bundle +
+trust-cache signature). An App Store install is read-only and cannot be
+patched; iOS 18/26 have no TrollStore, so this path covers iOS 14–17.x.
 
-## Limitations
+Build (macOS + Xcode + ldid):
 
-- [x] Removable system applications
-- [x] Decrypted App Store applications (TrollStore applications)
-- [x] Encrypted App Store applications with bare dynamic library
+```sh
+bash devkit/build-injector.sh ../dylib/monite/packages/Monite.dylib
+# -> build/BlackSword-Injector.tipa
+```
 
-## Build
-
-See GitHub Actions for the latest build status.  
-PRs are always welcome.
-
-## Milestones
-
-- [x] `optool` is buggy so we need to compile a statically linked `install_name_tool` or `llvm-install-name-tool` on iOS to achieve a smaller package size.
-- [x] Support for `.deb` or `.zip`.
-
-## Credits
-
-This project is inspired by [Patched-TS-App](https://github.com/34306/Patched-TS-App) by **[Huy Nguyen](https://x.com/Little_34306) and [Nathan](https://x.com/dedbeddedbed)**.
-
-- [ChOma](https://github.com/opa334/ChOma) by [@opa334](https://github.com/opa334) and [@alfiecg24](https://github.com/alfiecg24)
-- [MachOKit](https://github.com/p-x9/MachOKit) by [@p-x9](https://github.com/p-x9)
-- [insert_dylib](https://github.com/tyilo/insert_dylib) by [@tyilo](https://github.com/tyilo)
-
-## License
-
-See [LICENSE](LICENSE).
+The payload is not committed; CI builds `dylib/monite` first and feeds the
+result into the script. The upstream TrollFools LICENSE and helper binaries
+are kept as-is.

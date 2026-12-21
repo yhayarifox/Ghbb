@@ -1,3 +1,8 @@
+> **Legacy note (2026-12-22).** Everything below describes the kernel-r/w
+> runtime injector in `legacy-app/`, which is parked after BUG-005. The
+> shipping injector is the TrollFools app in `injector/` — see
+> `injector/README.md`.
+
 # Runtime dylib injection — how it works and how to debug it
 
 ## Code map

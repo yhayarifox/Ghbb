@@ -1,19 +1,30 @@
 # BlackSword Injector — plan
 
-A single IPA that (1) takes kernel r/w with the in-tree DarkSword exploit,
-(2) keeps it on iOS 15.0–18.7.1 and 26.0–26.0.1, and (3) loads a `.dylib` into
-a **running** third-party process (Free Fire first) through a TaskRop remote
-call, with the payload dylib built from this repo as well.
+> **2026-12-22 pivot.** The injector is not the BlackSword external app any
+> more. Shipping injector: `injector/` — the TrollFools engine forked from 33e
+> `apps/trollfools-mizze` (commit `a6eac52`), one Enable/Disable button for
+> `com.dts.freefireth`. The kernel-r/w app moved to `legacy-app/` after its last
+> device run panicked the phone (BUG-005) and is built manually only.
 
-Everything runs without `task_for_pid`, `vm_read` or `vm_write`: the transport
-is `proc → task → vm_map` through the kernel exploit.
+Two delivery paths, one payload (`dylib/monite`, Monite FFTH, OB56 offsets):
+
+| path | mechanism | coverage | status |
+|---|---|---|---|
+| **A. TrollFools** (`injector/`) | on-disk Mach-O injection + ldid re-sign of a TrollStore-installed game | iOS 14 – 17.x (TrollStore range) | shipping |
+| **B. kernel runtime loader** (`legacy-app/`) | DarkSword kernel r/w + TaskRop remote `dlopen` | 15.0 – 18.7.1, 26.0 – 26.0.1 | parked after a panic |
+
+Path A needs no kernel write at all, so it cannot panic the device and cannot
+trip an anti-cheat kernel check. Path B is the only way to reach 18.x/26.x and
+stays parked until (i) the BUG-005 root cause is known and (ii) the
+code-signing relaxation is device-verified.
 
 ---
 
 ## 1. Repository layout
 
 ```
-app/                     iOS app (Xcode project, forked from BlackSword ob56-rebuild)
+injector/                Swift injector app (TrollFools engine), ships the .tipa
+legacy-app/              kernel-r/w external app (forked from BlackSword ob56-rebuild)
   Cofi/kexploit/         DarkSword kernel r/w + per-band offsets
   Cofi/kpf/              XPF driver: kernelcache grab + patchfinder symbols
   Cofi/TaskRop/          exception-port remote call (thread hijack, PAC signing)
@@ -22,7 +33,8 @@ app/                     iOS app (Xcode project, forked from BlackSword ob56-reb
 dylib/monite/            the payload dylib (Monite, FFTH), Theos build
   OFFSETS-OB55-to-OB56.md  generated migration report
 tools/offsets_migrate/   il2cpp offset migration (script.json → script.json)
-.github/workflows/       build-app.yml (macOS), build-dylib.yml (Theos)
+.github/workflows/       build-injector.yml (payload + .tipa), build-dylib.yml,
+                         legacy-app.yml (manual)
 ```
 
 ## 2. Injection architecture

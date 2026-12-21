@@ -84,3 +84,44 @@ Status: FIXED (build green).
 Lesson: a printf-style macro that ends in `stringWithFormat:` must take ObjC
 literals; keep the conversion inside the macro only if every call site is a
 literal.
+
+## BUG-005 — device panic after running the BlackSword-based injector (2026-12-22 01:22)
+
+Manifest: `panic-full-2026-12-22-012237.000.ips` (bug_type 210, iPhone13,2 /
+iOS 16.6 / 20G75) followed 5 s later by `ResetCounter-2026-12-22-012242.ips`
+(bug_type 115, reset count 1). The device rebooted.
+
+Evidence:
+```
+panic(cpu 4 caller 0xfffffff0180f7fec): zone bound checks:
+  address 0xffffffdfe74248d8 is a per-cpu allocation @zalloc.c:1268
+```
+The .ips carries no kernel backtrace (only the stackshot), so the faulting
+syscall path is not recoverable from it. `processByPid` at panic time lists
+SpringBoard (32), backboardd (64), FreeFire (534) and BlackSword (618) — the
+game and our app were both alive.
+
+Two candidate root causes, in order of likelihood:
+
+1. **Corrupted socket zone freed without parking.** The DarkSword primitive
+   corrupts the control socket's `icmp6_filter` pointer; when the owning
+   process frees that interior pointer the socket zone is corrupted and the
+   next zone operation panics (the same class as the legacy project's
+   "Invalid/destroyed mutex @lock_mtx.c:161"). The legacy app only parked the
+   filters when the user tapped Settings → Safe Shutdown; our injector app
+   never parked them, so closing the app was enough to trigger it.
+2. **Unverified `proc_ro.p_csflags` write.** `relaxTargetCodeSigning:` writes
+   `proc + off_proc_p_proc_ro` (0x18 on 16.x) + 0x1C. That offset pair was
+   derived from xnu's `proc_ro.h`, not from a device-verified table, and no
+   device log ever showed the printed `p_csflags=0x…` value. A wrong hop would
+   write four bytes into an unrelated heap object — a per-cpu zone element
+   would then fail the bounds check at free time.
+
+Status: OPEN. The shipping path no longer performs kernel writes (the
+TrollFools injector replaced the kernel-rw app), so the defect cannot recur
+there. Reopening requires the chain log (`[INJECT]` lines) from the app run
+that panicked.
+
+Lesson: a kernel write is only as safe as the offset's provenance. Offsets
+copied from a header must be device-verified before they ship, and a
+data-only exploit still needs the socket park path on every exit route.

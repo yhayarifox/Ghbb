@@ -1,51 +1,72 @@
 # BlackSword Injector
 
-iOS 15.0–18.7.1 / 26.0–26.0.1 IPA that takes kernel r/w with the in-tree
-DarkSword exploit and loads a `.dylib` into a **running** app (Free Fire
-first). The payload dylib (Monite) is built from this same repository.
-
-* Plan and phase status: [`docs/PLAN.md`](docs/PLAN.md)
-* Injection internals and log decoding: [`docs/INJECTION.md`](docs/INJECTION.md)
-* Failure journal: [`docs/BUGJOURNAL.md`](docs/BUGJOURNAL.md)
-
-## Layout
+A single-button injector that puts the **Monite** menu dylib into
+**Free Fire** (`com.dts.freefireth`), plus the dylib itself.
 
 ```
-app/      iOS app (Xcode project; exploit + TaskRop + Injector tab)
-dylib/    payload dylib sources (Theos) and the OB56 offset report
-tools/    offset migration between game dumps
+injector/     TrollFools-engine Swift app: one Enable/Disable button per game
+dylib/monite/ the payload (ESP, aim, silent aim) — FFTH 1.135.1 (OB56) offsets
+tools/        offset migration (OB55 -> OB56) and dump tooling
+legacy-app/   kernel-r/w external app, kept for research, manual build only
+docs/         plan, injection notes, bug journal
 ```
+
+## How injection works
+
+`injector/` is a rebranded fork of `okphong582-png/33e` → `apps/trollfools-mizze`
+(commit `a6eac52`), itself a fork of Lessica/TrollFools. Pressing **Enable**:
+
+1. resolves Free Fire via `LSApplicationProxy` (any other bundle is refused);
+2. checks the bundled `BlackSwordPayload.zip` against the SHA-256 pinned in
+   `Info.plist`;
+3. unpacks `Monite.dylib` into `FreeFire.app/Frameworks/`, adds the load
+   command with the bundled `insert_dylib`/`optool`, and re-signs with `ldid`;
+4. **Disable** ejects only the plugins TrollFools recognises, never the game's
+   own frameworks.
+
+The game must be installed by **TrollStore**: its bundle has to be writable and
+its signature accepted from the trust cache. App Store installs are read-only,
+so this path covers **iOS 14 – 17.x**.
+
+## Payload
+
+`dylib/monite` is Monite FFTH 1.132.1 (source drop from `33e`) with the method
+RVAs migrated to the **OB56 / 1.135.1** dump: 48 of 49 offsets resolved
+automatically (`GetLocalPlayer` through the `GameFacade.CurrentMatch` return
+type, `Player_TakeDamage` by overload shape, one offset unused). Report:
+`dylib/monite/OFFSETS-OB55-to-OB56.md`.
 
 ## Build
 
-The app and the dylib are built by GitHub Actions:
+Payload (Linux/macOS, Theos):
 
-* `.github/workflows/build-app.yml` — macOS runner: builds `libxpf.dylib`,
-  builds the `BlackSword` scheme (arm64 + arm64e), signs with ldid, packages
-  `BlackSwordInjector.ipa` with `Payload/BlackSword.app/Info.plist` present.
-* `.github/workflows/build-dylib.yml` — Ubuntu runner with Theos: builds
-  `Monite.dylib` for arm64, ldid-signs it and uploads the artifact.
-
-Drop a built dylib into `dylib/prebuilt/` to have it shipped inside the IPA
-(`BlackSword.app/InjectorDylibs/`); the app seeds that folder into
-`/var/mobile/Documents/BlackSwordInjector/Dylibs` on first launch.
-
-## Updating the dylib to a new game build
-
-```bash
-python3 tools/offsets_migrate/migrate_offsets.py \
-  --old-script ob55/script.json.gz --new-script ob56/script.json.gz \
-  --offsets dylib/monite/Cheat/Offsets.cpp \
-  --out dylib/monite/OFFSETS-OB55-to-OB56.md
+```sh
+cd dylib/monite && make clean package FINALPACKAGE=1 FOR_RELEASE=1
 ```
 
-The tool resolves method RVAs through il2cppdumper's `script.json`
-(old RVA → `class$$method` → new RVA) and reports field offsets for review.
-Current status against the OB56 dump: **48/49 methods resolved**; the three
-obfuscated-class symbols need class fingerprinting.
+Injector (macOS, Xcode, ldid):
 
-## Status
+```sh
+bash injector/devkit/build-injector.sh dylib/monite/packages/Monite.dylib
+# -> injector/build/BlackSword-Injector.tipa
+```
 
-Scaffold + engine + probe. Nothing in this repository has been verified on a
-device yet — the first target is iOS 16.6 / iPhone 12, where the parent
-project's chain is device-proven.
+CI: `.github/workflows/build-injector.yml` builds the dylib on Ubuntu, then the
+`.tipa` on macOS and uploads both artifacts. `.github/workflows/build-dylib.yml`
+builds the dylib alone.
+
+## iOS 18 / 26
+
+TrollStore does not exist there, so on-disk injection is impossible. The
+kernel-r/w route in `legacy-app/` was the attempt at covering 15.0–26.0.1; its
+last device run panicked the phone (BUG-005 in `docs/BUGJOURNAL.md`), so it is
+no longer built or shipped. Covering 18.x/26.x needs a runtime loader
+(`dlopen` in the target) with a device-verified code-signing relaxation — see
+`docs/PLAN.md`.
+
+## Docs
+
+- `docs/PLAN.md` — phased plan and open questions
+- `docs/INJECTION.md` — injection mechanics and the legacy kernel path
+- `docs/BUGJOURNAL.md` — every failure, with evidence and status
+- `injector/README.md` — the injector app in detail

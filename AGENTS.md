@@ -1,32 +1,48 @@
 # AGENTS.md — BlackSword Injector
 
-Repo rules for any agent working here. The exploit engine in `app/` is a fork
-of the BlackSword external-ESP project; its full engineering history lives in
-`app/AGENTS.md`, `app/HISTORY.md` and `app/docs/BUGJOURNAL.md` — read those
-before changing anything under `app/Cofi/kexploit`, `app/Cofi/kpf` or
-`app/Cofi/TaskRop`. Those three directories are the parent project's code and
-its lessons apply verbatim.
+Two trees, one payload:
+
+* `injector/` — the **shipping** app: a Swift TrollFools fork with one
+  Enable/Disable button for `com.dts.freefireth`. It injects the dylib into the
+  installed game bundle on disk and re-signs it with `ldid`. No kernel exploit.
+* `legacy-app/` — the kernel-r/w external app (fork of the BlackSword
+  external-ESP project, `ob56-rebuild`), parked after BUG-005. Its engineering
+  history lives in `legacy-app/AGENTS.md`, `legacy-app/HISTORY.md` and
+  `legacy-app/docs/BUGJOURNAL.md`; read those before touching
+  `legacy-app/Cofi/kexploit`, `kpf` or `TaskRop`.
+
+`dylib/monite/` is the payload (Monite FFTH), built with Theos.
+
+Read order for a new session: this file → `docs/PLAN.md` →
+`docs/BUGJOURNAL.md` → newest CI run.
 
 ## What this repo is
 
-An IPA that (1) takes kernel r/w with the in-tree DarkSword exploit on iOS
-15.0–18.7.1 and 26.0–26.0.1 and (2) loads a dylib into a running process with
-a TaskRop remote call. The payload dylib (Monite) is built from `dylib/`.
+A single-button injector for Free Fire plus the menu dylib it injects.
 
-Read order for a new session: this file → `docs/PLAN.md` →
-`docs/INJECTION.md` → `docs/BUGJOURNAL.md` → newest CI run.
+| path | mechanism | coverage | status |
+|---|---|---|---|
+| A. `injector/` (TrollFools) | on-disk Mach-O injection + ldid re-sign of a TrollStore-installed game | iOS 14 – 17.x | shipping |
+| B. `legacy-app/` (kernel r/w + TaskRop `dlopen`) | DarkSword data-only exploit | 15.0 – 18.7.1, 26.0 – 26.0.1 | parked (BUG-005) |
+
+Path A writes nothing to the kernel, so it cannot panic the device. Path B is
+the only route to 18.x/26.x and stays parked until the BUG-005 root cause is
+known and the code-signing relaxation is device-verified.
 
 ## Hard rules
 
-* **No `task_for_pid`, `vm_read`, `vm_write` in the game I/O path.** Transport
-  is `proc → task → vm_map` through the kernel exploit.
-* **No PAC/PPL bypass.** DarkSword is data-only; adding Titan/momentarius here
-  is wrong by design.
-* **No speculative kernel writes.** Every offset written to the kernel must be
-  either device-proven or kernelcache-verified (`app/tools/kcverify`). When an
-  offset is unknown, log and skip — never guess.
-* **Per-band, per-device offsets.** New device evidence → a `sysctl`-gated
-  profile block in `app/Cofi/kexploit/offsets.m`, applied last.
+* **The shipping path does not write to the kernel.** Anything that needs
+  kernel r/w belongs in `legacy-app/`, never in `injector/`.
+* **No speculative kernel writes (legacy).** Every offset written to the kernel
+  must be device-proven or kernelcache-verified (`legacy-app/tools/kcverify`).
+  When an offset is unknown, log and skip — never guess.
+* **Per-band, per-device offsets (legacy).** New device evidence → a
+  `sysctl`-gated profile block in `legacy-app/Cofi/kexploit/offsets.m`.
+* **No `task_for_pid`, `vm_read`, `vm_write` in the legacy game I/O path.**
+  Its transport is `proc → task → vm_map`; no PAC/PPL bypass either.
+* **Payload offsets come from the dump, never from memory.** Run
+  `tools/offsets_migrate` against the current OB `script.json` and keep
+  `dylib/monite/OFFSETS-*.md` in sync.
 * **One variable per build.** Behavioural layers validated only on paper must
   not ride along with a bug-fix build.
 * **Every new failure gets a `BUG-xxx` entry in `docs/BUGJOURNAL.md`** the same
@@ -37,11 +53,13 @@ Read order for a new session: this file → `docs/PLAN.md` →
 
 ## CI contract
 
-* `build-app.yml` (macOS) must produce `BlackSwordInjector.ipa` with
-  `Payload/BlackSword.app/Info.plist` present and a universal arm64+arm64e
-  executable. A good IPA is ~7 MB; "Parsing Error 302" in TrollStore means the
-  bundle was packaged from the wrong directory.
+* `build-injector.yml` — job 1 builds `Monite.dylib` (Ubuntu + Theos), job 2
+  builds and signs `BlackSword-Injector.tipa` on macOS. The `.tipa` must carry
+  `Payload/BlackSword.app/Info.plist`, `CFBundleIdentifier =
+  com.blacksword.injector`, the pinned `BlackSwordPayloadSHA256` and an arm64
+  executable.
 * `build-dylib.yml` (Ubuntu + Theos) must produce an arm64 `MH_DYLIB`.
+* `legacy-app.yml` is manual-only.
 * Build logs are always uploaded, including on failure.
 
 ## Code conventions
@@ -49,7 +67,10 @@ Read order for a new session: this file → `docs/PLAN.md` →
 * Objective-C++ where the engine needs C++ (offsets/il2cpp), plain ObjC for UI.
 * Engine log lines go through `log_user("[INJECT] …")` so they land in the
   persistent chain log; UI-only state never goes to the log.
-* `app/Cofi/Injector/` is the only place injection logic lives. Do not grow
-  injection into `ESPInstallerViewController`.
-* Xcode project uses `PBXFileSystemSynchronizedRootGroup`: new files under
-  `app/Cofi/` are picked up automatically — do not hand-edit the pbxproj.
+* Injection logic lives in `injector/TrollFools/InjectorV3*.swift`; the
+  single-button policy is `MizzeHomeView.swift` (`MizzeGameBackend`).
+* `legacy-app`'s Xcode project uses `PBXFileSystemSynchronizedRootGroup`: new
+  files under `legacy-app/Cofi/` are picked up automatically — do not hand-edit
+  the pbxproj.
+* `injector`'s project is a normal pbxproj: new Swift files must be added to
+  the `TrollFools` target.
