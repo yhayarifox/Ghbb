@@ -273,35 +273,36 @@ extension InjectorV3 {
             let slotStart = directory.blobOffset + Int(directory.hashOffset) + page * directory.hashSize
             let slotEnd = slotStart + directory.hashSize
             guard slotEnd <= data.count else { throw SignatureCheckError.malformed }
-            let slot = [UInt8](data[slotStart..<slotEnd])
-            guard slot == Array(digest.prefix(slot.count)) else {
+            guard [UInt8](data[slotStart..<slotEnd]) == Array(digest.prefix(directory.hashSize)) else {
                 throw SignatureCheckError.mismatch
             }
         }
     }
 
     private func arm64SliceOffset(in data: Data) throws -> Int {
-        let magic = data.beUInt32(at: 0)
-        guard magic == 0xCAFEBABE || magic == 0xBEBAFECA else { return 0 }
-        let count = Int(data.beUInt32(at: 4))
-        guard count > 0, count < 32, 8 + count * 20 <= data.count else {
+        if data.beUInt32(at: 0) == 0xCAFEBABE {
+            let count = Int(data.beUInt32(at: 4))
+            guard count > 0, count < 32, 8 + count * 20 <= data.count else {
+                throw SignatureCheckError.malformed
+            }
+            for index in 0..<count {
+                let base = 8 + index * 20
+                let cpuType = data.beUInt32(at: base)
+                let offset = Int(data.beUInt32(at: base + 8))
+                if cpuType == 0x0100000C, offset + 32 <= data.count {
+                    return offset
+                }
+            }
             throw SignatureCheckError.malformed
         }
-        for index in 0..<count {
-            let base = 8 + index * 20
-            let cpuType = data.beUInt32(at: base)
-            let offset = Int(data.beUInt32(at: base + 8))
-            if cpuType == 0x0100000C, offset + 32 <= data.count {
-                return offset
-            }
-        }
-        throw SignatureCheckError.malformed
+        guard data.leUInt32(at: 0) == 0xFEEDFACF else { throw SignatureCheckError.notMachO }
+        return 0
     }
 
     private func codeSignatureRange(in data: Data, sliceOffset: Int) throws -> (offset: Int, size: Int) {
-        guard data.beUInt32(at: sliceOffset) == 0xFEEDFACF else { throw SignatureCheckError.notMachO }
-        let commandCount = Int(data.beUInt32(at: sliceOffset + 16))
-        let commandSize = Int(data.beUInt32(at: sliceOffset + 20))
+        guard data.leUInt32(at: sliceOffset) == 0xFEEDFACF else { throw SignatureCheckError.notMachO }
+        let commandCount = Int(data.leUInt32(at: sliceOffset + 16))
+        let commandSize = Int(data.leUInt32(at: sliceOffset + 20))
         guard commandCount > 0, commandCount < 4096, sliceOffset + 32 + commandSize <= data.count else {
             throw SignatureCheckError.malformed
         }
@@ -309,13 +310,13 @@ extension InjectorV3 {
         let limit = cursor + commandSize
         for _ in 0..<commandCount {
             guard cursor + 8 <= limit else { throw SignatureCheckError.malformed }
-            let command = data.beUInt32(at: cursor)
-            let size = Int(data.beUInt32(at: cursor + 4))
+            let command = data.leUInt32(at: cursor)
+            let size = Int(data.leUInt32(at: cursor + 4))
             guard size >= 8, cursor + size <= limit else { throw SignatureCheckError.malformed }
             if command == 0x1D {
                 guard size >= 16 else { throw SignatureCheckError.malformed }
-                let offset = sliceOffset + Int(data.beUInt32(at: cursor + 8))
-                let length = Int(data.beUInt32(at: cursor + 12))
+                let offset = sliceOffset + Int(data.leUInt32(at: cursor + 8))
+                let length = Int(data.leUInt32(at: cursor + 12))
                 guard offset > 0, length > 0, offset + length <= data.count else {
                     throw SignatureCheckError.malformed
                 }
@@ -370,6 +371,15 @@ private extension Data {
             let pointer = raw.bindMemory(to: UInt8.self)
             return UInt32(pointer[offset]) << 24 | UInt32(pointer[offset + 1]) << 16
                 | UInt32(pointer[offset + 2]) << 8 | UInt32(pointer[offset + 3])
+        }
+    }
+
+    func leUInt32(at offset: Int) -> UInt32 {
+        guard offset >= 0, offset + 4 <= count else { return 0 }
+        return withUnsafeBytes { raw -> UInt32 in
+            let pointer = raw.bindMemory(to: UInt8.self)
+            return UInt32(pointer[offset]) | UInt32(pointer[offset + 1]) << 8
+                | UInt32(pointer[offset + 2]) << 16 | UInt32(pointer[offset + 3]) << 24
         }
     }
 }
