@@ -82,40 +82,40 @@ static const uint32_t kProcROCsflagsOffset = 0x1C;
 
 - (BOOL)prepareEnvironment {
     if ([self environmentReady]) {
-        DSLOG("environment: kernel r/w already available");
+        DSLOG(@"environment: kernel r/w already available");
         return YES;
     }
 
     log_session_begin();
-    DSLOG("environment: running kernel exploit");
+    DSLOG(@"environment: running kernel exploit");
 
     int ret = kexploit_opa334();
     if (ret != 0 || !kexploit_krw_ready()) {
-        DSLOG("environment: kernel exploit failed (%d)", ret);
+        DSLOG(@"environment: kernel exploit failed (%d)", ret);
         return NO;
     }
-    DSLOG("environment: kernel r/w established, slide=0x%llx", g_kernel_slide);
+    DSLOG(@"environment: kernel r/w established, slide=0x%llx", g_kernel_slide);
 
     if (gBlackSwordIOSBelow17 && check_sandbox_var_rw() != 0) {
-        DSLOG("environment: escaping sandbox before XPF (pre-17 path)");
+        DSLOG(@"environment: escaping sandbox before XPF (pre-17 path)");
         int sret = patch_sandbox_ext();
         if (sret != 0) sret = borrow_sandbox_ext("SpringBoard");
-        DSLOG("environment: sandbox escape %s (%d)", sret == 0 ? "ok" : "failed", sret);
+        DSLOG(@"environment: sandbox escape %s (%d)", sret == 0 ? "ok" : "failed", sret);
     }
 
     ret = init_xpf();
-    if (ret != 0) DSLOG("environment: XPF patchfinder failed (%d)", ret);
+    if (ret != 0) DSLOG(@"environment: XPF patchfinder failed (%d)", ret);
 
     if (check_sandbox_var_rw() != 0) {
         int sret = patch_sandbox_ext();
         if (sret != 0) sret = borrow_sandbox_ext("SpringBoard");
         if (sret != 0) {
-            DSLOG("environment: sandbox still closed — container writes will fail");
+            DSLOG(@"environment: sandbox still closed — container writes will fail");
         }
     }
 
     _environmentReady = kexploit_krw_ready();
-    DSLOG("environment: %s", _environmentReady ? "ready" : "not ready");
+    DSLOG(@"environment: %s", _environmentReady ? "ready" : "not ready");
     return _environmentReady;
 }
 
@@ -270,7 +270,7 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
     if (!ok) return nil;
 
     chmod(dst.fileSystemRepresentation, 0755);
-    DSLOG("library: imported %@", dst.lastPathComponent);
+    DSLOG(@"library: imported %@", dst.lastPathComponent);
     return dst;
 }
 
@@ -283,7 +283,7 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
         container = [self containerForRunningPid:pid];
     }
     if (!container.length) {
-        DSLOG("stage: no data container for %@", target.bundleID);
+        DSLOG(@"stage: no data container for %@", target.bundleID);
         return nil;
     }
 
@@ -292,18 +292,18 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSError *err = nil;
     if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&err]) {
-        DSLOG("stage: mkdir %@ failed: %@", dir, err.localizedDescription);
+        DSLOG(@"stage: mkdir %@ failed: %@", dir, err.localizedDescription);
         return nil;
     }
 
     NSString *dst = [dir stringByAppendingPathComponent:dylibPath.lastPathComponent];
     [fm removeItemAtPath:dst error:NULL];
     if (![fm copyItemAtPath:dylibPath toPath:dst error:&err]) {
-        DSLOG("stage: copy failed: %@", err.localizedDescription);
+        DSLOG(@"stage: copy failed: %@", err.localizedDescription);
         return nil;
     }
     chmod(dst.fileSystemRepresentation, 0755);
-    DSLOG("stage: %@ -> %@", dylibPath.lastPathComponent, dst);
+    DSLOG(@"stage: %@ -> %@", dylibPath.lastPathComponent, dst);
     return dst;
 }
 
@@ -334,17 +334,17 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
 
 - (void)relaxTargetCodeSigning:(uint64_t)proc {
     if (off_proc_p_proc_ro == 0) {
-        DSLOG("policy: proc_ro band unavailable on this iOS version — skipping csflags relax");
+        DSLOG(@"policy: proc_ro band unavailable on this iOS version — skipping csflags relax");
         return;
     }
     uint64_t procRO = kread_ptr(proc + off_proc_p_proc_ro);
     if (!is_kaddr_valid(procRO)) {
-        DSLOG("policy: proc_ro=%#llx rejected", procRO);
+        DSLOG(@"policy: proc_ro=%#llx rejected", procRO);
         return;
     }
 
     uint32_t flags = kread32(procRO + kProcROCsflagsOffset);
-    DSLOG("policy: p_csflags=0x%08x (LV=%d runtime=%d hard=%d restrict=%d enforcement=%d)",
+    DSLOG(@"policy: p_csflags=0x%08x (LV=%d runtime=%d hard=%d restrict=%d enforcement=%d)",
           flags,
           (flags & kCSRequireLV) != 0,
           (flags & kCSRuntime) != 0,
@@ -355,12 +355,12 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
     uint32_t relaxed = flags & ~(kCSRequireLV | kCSRuntime | kCSHard | kCSRestrict | kCSEnforcement);
     relaxed |= kCSDebugged | kCSGetTaskAllow;
     if (relaxed == flags) {
-        DSLOG("policy: csflags already relaxed");
+        DSLOG(@"policy: csflags already relaxed");
         return;
     }
     kwrite32(procRO + kProcROCsflagsOffset, relaxed);
     uint32_t readback = kread32(procRO + kProcROCsflagsOffset);
-    DSLOG("policy: p_csflags -> 0x%08x (readback 0x%08x)", relaxed, readback);
+    DSLOG(@"policy: p_csflags -> 0x%08x (readback 0x%08x)", relaxed, readback);
 }
 
 #pragma mark - Injection
@@ -383,70 +383,70 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
 
 - (DSInjectResult)injectDylibAtPath:(NSString *)dylibPath into:(DSInjectProcess *)target {
     if (![self environmentReady]) {
-        DSLOG("inject: environment not ready");
+        DSLOG(@"inject: environment not ready");
         return DSInjectResultEnvironmentNotReady;
     }
     if (![[NSFileManager defaultManager] fileExistsAtPath:dylibPath]) {
-        DSLOG("inject: dylib missing at %@", dylibPath);
+        DSLOG(@"inject: dylib missing at %@", dylibPath);
         return DSInjectResultDylibMissing;
     }
 
     pid_t pid = [self resolvePidForTarget:target];
     if (pid <= 0) {
-        DSLOG("inject: %@ is not running", target.displayName);
+        DSLOG(@"inject: %@ is not running", target.displayName);
         return DSInjectResultTargetNotRunning;
     }
 
     uint64_t proc = proc_find(pid);
     if (!proc) {
-        DSLOG("inject: proc_find(%d) returned 0", pid);
+        DSLOG(@"inject: proc_find(%d) returned 0", pid);
         return DSInjectResultTargetNotResolved;
     }
     const char *pname = proc_get_p_name(proc);
-    DSLOG("inject: target pid=%d proc=%#llx comm=%s", pid, proc, pname ?: "?");
+    DSLOG(@"inject: target pid=%d proc=%#llx comm=%s", pid, proc, pname ?: "?");
 
     NSString *staged = [self stageDylibAtPath:dylibPath forTarget:target pid:pid];
     if (!staged) return DSInjectResultStageFailed;
 
     [self relaxTargetCodeSigning:proc];
 
-    DSLOG("inject: opening remote-call channel in %s", pname ?: "?");
+    DSLOG(@"inject: opening remote-call channel in %s", pname ?: "?");
     g_RC_targetProcOverride = proc;
     int rc = init_remote_call_with_first_exception_timeout(pname ?: target.executableName.UTF8String,
                                                           false, 15000);
     if (rc != 0) {
         RemoteCallInitFailure failure = remote_call_last_init_failure();
-        DSLOG("inject: channel failed — %s", remote_call_init_failure_description(failure));
+        DSLOG(@"inject: channel failed — %s", remote_call_init_failure_description(failure));
         abandon_remote_call();
         return DSInjectResultChannelFailed;
     }
-    DSLOG("inject: channel open (pid=%d)", remote_call_current_pid());
+    DSLOG(@"inject: channel open (pid=%d)", remote_call_current_pid());
 
     uint64_t scratch = remote_call_trojan_mem();
     if (!scratch) {
-        DSLOG("inject: remote scratch page unavailable");
+        DSLOG(@"inject: remote scratch page unavailable");
         destroy_remote_call();
         return DSInjectResultChannelFailed;
     }
     if (!remote_writeStr(scratch, staged.UTF8String)) {
-        DSLOG("inject: failed to write dylib path into target");
+        DSLOG(@"inject: failed to write dylib path into target");
         destroy_remote_call();
         return DSInjectResultStageFailed;
     }
 
-    DSLOG("inject: dlopen(%@)", staged);
+    DSLOG(@"inject: dlopen(%@)", staged);
     uint64_t handle = do_remote_call_stable(10000, "dlopen", scratch,
                                            (uint64_t)(RTLD_NOW | RTLD_GLOBAL),
                                            0, 0, 0, 0, 0, 0);
-    DSLOG("inject: dlopen -> %#llx", handle);
+    DSLOG(@"inject: dlopen -> %#llx", handle);
 
     if (!handle) {
         uint64_t errPtr = do_remote_call_stable(3000, "dlerror", 0, 0, 0, 0, 0, 0, 0, 0);
         char err[512] = {0};
         if (errPtr && remote_read(errPtr, err, sizeof(err) - 1)) {
-            DSLOG("inject: dlerror: %s", err);
+            DSLOG(@"inject: dlerror: %s", err);
         } else {
-            DSLOG("inject: dlerror unreadable (%#llx)", errPtr);
+            DSLOG(@"inject: dlerror unreadable (%#llx)", errPtr);
         }
         destroy_remote_call();
         return DSInjectResultDlopenFailed;
@@ -457,16 +457,16 @@ static NSArray<NSDictionary *> *DSReadRunningProcesses(void) {
     if (remote_writeStr(symbolName, "ds_injector_entry")) {
         uint64_t entry = do_remote_call_stable(3000, "dlsym", handle, symbolName,
                                                0, 0, 0, 0, 0, 0);
-        DSLOG("inject: dlsym(ds_injector_entry) -> %#llx", entry);
+        DSLOG(@"inject: dlsym(ds_injector_entry) -> %#llx", entry);
         if (entry) {
             uint64_t ret = do_remote_call_stable_addr(8000, entry, "ds_injector_entry",
                                                       handle, 0, 0, 0, 0, 0, 0, 0);
-            DSLOG("inject: entry returned %#llx", ret);
+            DSLOG(@"inject: entry returned %#llx", ret);
         }
     }
 
     destroy_remote_call();
-    DSLOG("inject: done");
+    DSLOG(@"inject: done");
     return DSInjectResultOK;
 }
 
