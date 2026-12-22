@@ -71,6 +71,10 @@ patcher app must therefore write **both** files into Free Fire's container:
 `localConfig.json` is assumed here; `LocalConfigCrypto` may require the same
 JSON encrypted — verify on device before shipping.
 
+The patch that ships today (aimlock distribution) is **not** a raw `.bytes`: it
+is an encrypted UnityFS AssetBundle carrying the `.bytes` as the asset
+`Assembly-CSharp-patch`. See `docs/CODEPATCH-BUNDLE.md`.
+
 ## 3. What was verified in this branch
 
 | Check | Result |
