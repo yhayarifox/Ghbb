@@ -1376,3 +1376,48 @@ enum ContainerIdentityResolver {
         return .resolved(ContainerMetadata(bundleID: bundleID, displayName: metadata.displayName))
     }
 }
+
+
+/// Writes the patch that ships inside the app into the game's Documents folder.
+/// This is the whole product path: no server, no license, no download.
+enum LocalPatchInstaller {
+    static let bundleIDs = ["com.dts.freefireth", "com.dts.freefiremax"]
+    static let patchName = "Assembly-CSharp-patch.bytes"
+    static let configName = "localconfig.json"
+    static let configBody = #"{"testCodePatch":true,"resetGuest":true}"#
+
+    static func bundledPatch() -> Data? {
+        guard let url = Bundle.main.url(forResource: "Assembly-CSharp-patch", withExtension: "bytes") else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func installBundledPatch() -> String {
+        guard let data = bundledPatch(), !data.isEmpty else { return "payload missing from the app bundle" }
+        var lastError = "Free Fire container not found"
+        for bundleID in bundleIDs {
+            guard let container = try? ContainerStore.resolveAppContainerForPatch(bundleID: bundleID) else { continue }
+            let documents = (container as NSString).appendingPathComponent("Documents")
+            try? FileManager.default.createDirectory(atPath: documents, withIntermediateDirectories: true)
+            let patchPath = (documents as NSString).appendingPathComponent(patchName)
+            let configPath = (documents as NSString).appendingPathComponent(configName)
+            do {
+                try data.write(to: URL(fileURLWithPath: patchPath), options: .atomic)
+                try Data(configBody.utf8).write(to: URL(fileURLWithPath: configPath), options: .atomic)
+            } catch {
+                lastError = "write failed for \(bundleID): \(error.localizedDescription)"
+                log("patch: \(lastError)")
+                continue
+            }
+            let written = (try? Data(contentsOf: URL(fileURLWithPath: patchPath)))?.count ?? 0
+            guard written == data.count else {
+                lastError = "verify failed for \(bundleID) (\(written)/\(data.count) bytes)"
+                log("patch: \(lastError)")
+                continue
+            }
+            log("patch: installed \(bundleID) \(written) bytes into \(documents)")
+            return "installed \(bundleID) — \(written) bytes"
+        }
+        log("patch: \(lastError)")
+        return lastError
+    }
+}

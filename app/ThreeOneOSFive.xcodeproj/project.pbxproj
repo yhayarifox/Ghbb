@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3105AP01 /* Assembly-CSharp-patch.bytes in Resources */ = {isa = PBXBuildFile; fileRef = 3105AP00 /* Assembly-CSharp-patch.bytes */; };
 		A57E00000000000000000001 /* LicenseVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57E00000000000000000002; };
 		A57A00000000000000000021 /* ProtectedReleaseLease.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57A00000000000000000022; };
 		A57A00000000000000000011 /* DeviceEnvironmentInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57A00000000000000000012; };
@@ -93,6 +94,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		3105AP00 /* Assembly-CSharp-patch.bytes */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Assembly-CSharp-patch.bytes"; sourceTree = "<group>"; };
 		A57E00000000000000000002 /* LicenseVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseVerification.swift; sourceTree = "<group>"; };
 		A57A00000000000000000022 /* ProtectedReleaseLease.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedReleaseLease.swift; sourceTree = "<group>"; };
 		A57A00000000000000000012 /* DeviceEnvironmentInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceEnvironmentInspector.swift; sourceTree = "<group>"; };
@@ -241,6 +243,7 @@
 				3105A406 /* kexploit */,
 				3105A120 /* Localizable.strings */,
 				3105A031 /* Assets.xcassets */,
+				3105AP00 /* Assembly-CSharp-patch.bytes */,
 				3105L102 /* ThreeOneOSFive.entitlements */,
 			);
 			path = ThreeOneOSFive;
@@ -436,6 +439,7 @@
 			files = (
 				3105A211,
 				3105A228,
+                            3105AP01,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

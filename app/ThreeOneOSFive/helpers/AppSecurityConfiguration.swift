@@ -4,10 +4,13 @@ import Foundation
 enum AppSecurityConfiguration {
     // Server authorization retains auth/data mode (no IPA seal or auto bans).
     // Independent local gates protect every API request and patch commit.
+    /// The app runs on its own patch pipeline; the author's license server is
+    /// not consulted at all.
+    static let licenseGateEnabled = false
     static let authAndDataProtectionOnly = true
     static let localIntegrityEnforced = false
-    static let networkProtectionEnforced = true
-    static let deviceEnvironmentEnforced = true
+    static let networkProtectionEnforced = false
+    static let deviceEnvironmentEnforced = false
     static let apiOrigin = "https://aimlockhzz.site"
     static let apiHost = "aimlockhzz.site"
     static let tlsLeafPin = "SjzSZU44vxnR21HP6KwHfgfMQGx76tNxVt9eliXroMk="

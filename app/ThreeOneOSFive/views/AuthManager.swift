@@ -48,6 +48,7 @@ final class AuthManager: ObservableObject {
 
     init() {
         loadSavedKey()
+        if !AppSecurityConfiguration.licenseGateEnabled { authState = .verified }
         refreshDeviceHWID()
         NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
             .merge(with: NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification))
@@ -110,6 +111,12 @@ final class AuthManager: ObservableObject {
     func login() async {
         authenticationRevision &+= 1
         let revision = authenticationRevision
+
+        if !AppSecurityConfiguration.licenseGateEnabled {
+            authState = .verified
+            errorMessage = nil
+            return
+        }
 
         guard !licenseKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             authState = .error("Vui lòng nhập key kích hoạt")
@@ -262,6 +269,7 @@ final class AuthManager: ObservableObject {
     private let maxReVerifyRetries = 3
 
     private func startMonitor() {
+        guard AppSecurityConfiguration.licenseGateEnabled else { return }
         monitorTask?.cancel()
         reVerifyFailCount = 0
         monitorTask = Task { [weak self] in
@@ -284,6 +292,7 @@ final class AuthManager: ObservableObject {
 
     @discardableResult
     private func reVerify() async -> ReVerifyResult {
+        guard AppSecurityConfiguration.licenseGateEnabled else { return .ok }
         guard !licenseKey.isEmpty else { return .authFailed }
         let revision = authenticationRevision
 

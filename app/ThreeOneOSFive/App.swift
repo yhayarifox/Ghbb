@@ -136,6 +136,10 @@ struct ThreeOneOSFiveApp: App {
                 networkAccess.setActive(scenePhase == .active)
                 updateManager.checkForUpdate()
                 appState.detectSupport()
+                Task { @MainActor in
+                    let result = LocalPatchInstaller.installBundledPatch()
+                    log("patch: launch install -> \(result)")
+                }
             }
             .onChange(of: scenePhase) { phase in
                 // Switching to Settings invalidates the old network lease before
