@@ -120,7 +120,6 @@ void bs_snapshot_prepare(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            /* Let the game's first frames land before a 1 GB unpack. */
             bs_internal_depth++;
             @autoreleasepool { prepare_snapshot_sync(); }
             bs_internal_depth--;
