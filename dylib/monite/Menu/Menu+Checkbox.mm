@@ -512,7 +512,6 @@ __attribute__((unused)) static void MoniteAddNewBadgeToRow(UIView *row, NSString
    forControlEvents:UIControlEventValueChanged];
     return row;
 }
-@end
 
 - (UIView *)makeStatusRowWithTitle:(NSString *)title detail:(NSString *)detail
 {
@@ -563,3 +562,5 @@ __attribute__((unused)) static void MoniteAddNewBadgeToRow(UIView *row, NSString
     [bg addSubview:detailLabel];
     return row;
 }
+
+@end
