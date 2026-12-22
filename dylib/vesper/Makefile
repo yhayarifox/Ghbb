@@ -25,7 +25,7 @@ BlackSword_FRAMEWORKS = UIKit Foundation Security QuartzCore CoreGraphics CoreTe
 BlackSword_LDFLAGS = JRMemory.framework/JRMemory -lc++ -lz \
     -Wl,-undefined,dynamic_lookup -Wl,-install_name,@rpath/BlackSword.dylib
 
-ADDITIONAL_CFLAGS = -fvisibility=hidden
+ADDITIONAL_CFLAGS = -fvisibility=hidden -Wno-error
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

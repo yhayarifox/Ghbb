@@ -56,12 +56,12 @@ typedef struct {
 - (void)updateIOWithTouchEvent:(UIEvent *)event;
 
 // Feature toggles
-+ (void)toggleSpeedX2:(BOOL)enable;
-+ (void)toggleNoRecoil:(BOOL)enable;
-+ (void)toggleWallGlow:(BOOL)enable;
-+ (void)toggleWallFly:(BOOL)enable;
-+ (void)toggleWallHack:(BOOL)enable;
-+ (void)toggleScope:(BOOL)enable;
+- (void)toggleSpeedX2:(BOOL)enable;
+- (void)toggleNoRecoil:(BOOL)enable;
+- (void)toggleWallGlow:(BOOL)enable;
+- (void)toggleWallFly:(BOOL)enable;
+- (void)toggleWallHack:(BOOL)enable;
+- (void)toggleScope:(BOOL)enable;
 
 // Mode UIs
 - (void)ghostModeUI;
