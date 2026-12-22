@@ -3,8 +3,8 @@
 
 Pipeline:
   1. extract the IPA,
-  2. snapshot the pristine app bundle into <payload snapshot>.zip (used by the
-     runtime path redirect so integrity checks read clean files),
+  2. optionally snapshot the pristine app bundle (the runtime path redirect
+     that reads it is not shipped in the current payload),
   3. copy the payload dylib into Frameworks/,
   4. add LC_LOAD_DYLIB to the launcher and strip its (now stale) signature,
   5. re-sign every Mach-O with ldid, merging our entitlements into the launcher,
@@ -165,6 +165,8 @@ def main():
     parser.add_argument('--ldid', default=shutil.which('ldid'), help='ldid binary')
     parser.add_argument('--payload-name', default='Monite.dylib')
     parser.add_argument('--snapshot-name', default='blacksword.zip')
+    parser.add_argument('--no-snapshot', action='store_true',
+                        help='skip the pristine-bundle snapshot (no path redirect)')
     parser.add_argument('--skip-sign', action='store_true')
     parser.add_argument('--keep-work', action='store_true')
     args = parser.parse_args()
@@ -183,12 +185,15 @@ def main():
             sys.exit('[build] ldid not found; pass --ldid or --skip-sign')
         entitlements_xml = ldid_extract(args.ldid, launcher)
 
-    staging = os.path.join(work, args.snapshot_name)
-    entries = snapshot(app_dir, staging)
-    snapshot_path = os.path.join(app_dir, args.snapshot_name)
-    shutil.move(staging, snapshot_path)
-    print(f'[build] snapshot {args.snapshot_name}: {entries} entries, '
-          f'{os.path.getsize(snapshot_path) / 1048576:.0f} MB')
+    if not args.no_snapshot:
+        staging = os.path.join(work, args.snapshot_name)
+        entries = snapshot(app_dir, staging)
+        snapshot_path = os.path.join(app_dir, args.snapshot_name)
+        shutil.move(staging, snapshot_path)
+        print(f'[build] snapshot {args.snapshot_name}: {entries} entries, '
+              f'{os.path.getsize(snapshot_path) / 1048576:.0f} MB')
+    else:
+        print('[build] snapshot skipped (--no-snapshot)')
 
     frameworks = os.path.join(app_dir, 'Frameworks')
     os.makedirs(frameworks, exist_ok=True)

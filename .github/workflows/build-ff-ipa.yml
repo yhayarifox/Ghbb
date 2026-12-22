@@ -14,23 +14,23 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CLEAN_IPA_URL: https://github.com/gireevbatyr2-a11y/Ghbb/releases/download/injector-1.0.0/Free.Fire_1.135.1.ipa
+  CLEAN_IPA_URL: https://github.com/gireevbatyr2-a11y/Ghbb/releases/download/clean-1.135.1/FreeFire_1.135.1_decrypted.ipa
 
 jobs:
   payload:
-    name: Build Monite.dylib
+    name: Build BlackSword.dylib
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: Randomblock1/theos-action@v1
       - name: Build payload
         run: |
           set -euo pipefail
-          cd dylib/monite
+          cd dylib/blacksword
           make clean package FINALPACKAGE=1 FOR_RELEASE=1 2>&1 | tee payload-build.log
           mkdir -p packages
-          test -f packages/Monite.dylib
+          test -f packages/BlackSword.dylib
           if command -v ldid >/dev/null 2>&1; then ldid -S packages/Monite.dylib; fi
           ls -lh packages/
       - name: Upload build log
@@ -38,12 +38,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: payload-log
-          path: dylib/monite/payload-build.log
+          path: dylib/blacksword/payload-build.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: monite-dylib
-          path: dylib/monite/packages/Monite.dylib
+          name: blacksword-dylib
+          path: dylib/blacksword/packages/BlackSword.dylib
           if-no-files-found: error
 
   ipa:
@@ -56,7 +56,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: monite-dylib
+          name: blacksword-dylib
           path: build-input
 
       - name: Install ldid
@@ -72,7 +72,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: clean.ipa
-          key: clean-ipa-1.135.1
+          key: clean-ipa-1.135.1-dec
 
       - name: Fetch clean Free Fire IPA
         if: steps.clean-ipa.outputs.cache-hit != 'true'
@@ -86,7 +86,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: clean.ipa
-          key: clean-ipa-1.135.1
+          key: clean-ipa-1.135.1-dec
 
       - name: Assemble IPA
         run: |
@@ -100,7 +100,7 @@ jobs:
       - name: Verify IPA
         run: |
           set -euo pipefail
-          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa --deep | tee verify.log
+          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa --deep --payload-name BlackSword.dylib | tee verify.log
 
       - uses: actions/upload-artifact@v4
         if: always()

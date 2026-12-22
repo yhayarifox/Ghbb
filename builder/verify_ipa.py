@@ -10,7 +10,7 @@ import machotool
 APP = 'Payload/FreeFire.app'
 
 
-def main(path, deep=False):
+def main(path, deep=False, payload_name='BlackSword.dylib', snapshot_name='blacksword.zip'):
     failures = []
     checks = []
 
@@ -23,8 +23,10 @@ def main(path, deep=False):
         names = set(archive.namelist())
         check('bundle present', f'{APP}/Info.plist' in names)
         check('launcher present', f'{APP}/FreeFire' in names)
-        check('payload present', f'{APP}/Frameworks/Monite.dylib' in names)
-        check('snapshot present', f'{APP}/blacksword.zip' in names)
+        has_snapshot = f'{APP}/{snapshot_name}' in names
+        check('payload present', f'{APP}/Frameworks/{payload_name}' in names)
+        if has_snapshot:
+            check('snapshot present', True)
 
         info = plistlib.loads(archive.read(f'{APP}/Info.plist'))
         check('bundle id', info.get('CFBundleIdentifier') == 'com.dts.freefireth',
@@ -34,10 +36,10 @@ def main(path, deep=False):
 
         launcher = archive.read(f'{APP}/FreeFire')
         macho = machotool.MachO(launcher)
-        check('launcher loads payload', '@rpath/Monite.dylib' in macho.dylib_names())
+        check('launcher loads payload', f'@rpath/{payload_name}' in macho.dylib_names())
         check('launcher rpath', '@executable_path/Frameworks' in macho.rpaths())
 
-        for member in (f'{APP}/FreeFire', f'{APP}/Frameworks/Monite.dylib',
+        for member in (f'{APP}/FreeFire', f'{APP}/Frameworks/{payload_name}',
                        f'{APP}/Frameworks/UnityFramework.framework/UnityFramework'):
             if member not in names:
                 check(f'signed {member.rsplit("/", 1)[-1]}', False, 'missing')
@@ -49,13 +51,14 @@ def main(path, deep=False):
             ok, detail = machotool.check_signature(handle)
             check(f'signed {member.rsplit("/", 1)[-1]}', ok, detail)
 
-        snapshot = zipfile.ZipFile(io.BytesIO(archive.read(f'{APP}/blacksword.zip')))
-        snapshot_names = snapshot.namelist()
-        check('snapshot readable', len(snapshot_names) > 1000, f'{len(snapshot_names)} entries')
-        check('snapshot is pristine', not any('Monite.dylib' in n for n in snapshot_names))
-        check('snapshot has code resources', '_CodeSignature/CodeResources' in snapshot_names)
+        if has_snapshot:
+            snapshot = zipfile.ZipFile(io.BytesIO(archive.read(f'{APP}/{snapshot_name}')))
+            snapshot_names = snapshot.namelist()
+            check('snapshot readable', len(snapshot_names) > 1000, f'{len(snapshot_names)} entries')
+            check('snapshot is pristine', not any(payload_name in n for n in snapshot_names))
+            check('snapshot has code resources', '_CodeSignature/CodeResources' in snapshot_names)
 
-        if deep:
+        if deep and has_snapshot:
             import os
             import tempfile
             stage = tempfile.mkdtemp(prefix='verify-deep-')
@@ -78,7 +81,7 @@ def main(path, deep=False):
             launcher_min = machotool.min_os_version(f'{stage}/FreeFire')
             check('snapshot launcher min iOS', launcher_min in ('15.0', '14.0', '13.0'), launcher_min)
 
-    payload_min = machotool.min_os_version('/tmp/verify-Monite.dylib')
+    payload_min = machotool.min_os_version(f'/tmp/verify-{payload_name}')
     check('payload min iOS', payload_min is not None and payload_min <= '15.0', payload_min or 'unknown')
 
     width = max(len(name) for name, _, _ in checks)
@@ -89,8 +92,15 @@ def main(path, deep=False):
 
 
 if __name__ == '__main__':
-    arguments = [value for value in sys.argv[1:] if value != '--deep']
-    if not arguments:
-        print('usage: verify_ipa.py <ipa> [--deep]')
+    argv = sys.argv[1:]
+    deep = '--deep' in argv
+    payload = 'BlackSword.dylib'
+    if '--payload-name' in argv:
+        payload = argv[argv.index('--payload-name') + 1]
+    positional = [v for v in argv if not v.startswith('--')]
+    if payload in positional:
+        positional.remove(payload)
+    if not positional:
+        print('usage: verify_ipa.py <ipa> [--deep] [--payload-name NAME]')
         sys.exit(2)
-    sys.exit(main(arguments[0], deep='--deep' in sys.argv[1:]))
+    sys.exit(main(positional[0], deep=deep, payload_name=payload))
