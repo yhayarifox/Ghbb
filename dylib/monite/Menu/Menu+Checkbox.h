@@ -7,6 +7,8 @@
                            toggleKey:(NSInteger)toggleKey
                            initialOn:(BOOL)on;
 
+- (UIView *)makeStatusRowWithTitle:(NSString *)title detail:(NSString *)detail;
+
 void MoniteAddGoldShimmerBorder(UIView *view);
 
 @end

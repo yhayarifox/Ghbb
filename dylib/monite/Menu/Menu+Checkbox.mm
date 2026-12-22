@@ -513,3 +513,53 @@ __attribute__((unused)) static void MoniteAddNewBadgeToRow(UIView *row, NSString
     return row;
 }
 @end
+
+- (UIView *)makeStatusRowWithTitle:(NSString *)title detail:(NSString *)detail
+{
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat inset = 14.0;
+    CGFloat rowH = 42.0;
+    CGFloat hair = 1.5 / UIScreen.mainScreen.scale;
+
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(inset, 0, W - 2*inset, rowH)];
+    row.backgroundColor = UIColor.clearColor;
+    row.layer.cornerRadius = rowH * 0.5;
+    row.layer.masksToBounds = NO;
+    if (@available(iOS 13.0, *)) {
+        row.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+
+    UIView *bg = [[UIView alloc] initWithFrame:row.bounds];
+    bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    bg.backgroundColor = [self dropdownPanelColor];
+    bg.layer.cornerRadius = rowH * 0.5;
+    bg.layer.masksToBounds = YES;
+    bg.layer.borderWidth = hair;
+    bg.layer.borderColor = [self dropdownStrokeColor].CGColor;
+    if (@available(iOS 13.0, *)) {
+        bg.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    [row addSubview:bg];
+
+    CGFloat padX = 18.0;
+    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(padX, 0, bg.bounds.size.width * 0.5, rowH)];
+    titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleRightMargin;
+    titleLabel.backgroundColor = UIColor.clearColor;
+    titleLabel.text = title;
+    titleLabel.font = InterRegularFont(16.0);
+    titleLabel.textColor = [self primaryTextColor];
+    [bg addSubview:titleLabel];
+
+    CGFloat detailW = bg.bounds.size.width * 0.45;
+    UILabel *detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(bg.bounds.size.width - detailW - padX, 0, detailW, rowH)];
+    detailLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleHeight;
+    detailLabel.backgroundColor = UIColor.clearColor;
+    detailLabel.text = detail;
+    detailLabel.textAlignment = NSTextAlignmentRight;
+    detailLabel.font = InterSemiBoldFont(14.0);
+    detailLabel.textColor = [self accentColor];
+    detailLabel.adjustsFontSizeToFitWidth = YES;
+    detailLabel.minimumScaleFactor = 0.7;
+    [bg addSubview:detailLabel];
+    return row;
+}

@@ -12,6 +12,7 @@
 #import "Fonts.h"
 #import "obfuscate.h"
 #import <string>
+#include "../Bypass/BSBypass.h"
 
 @implementation Menu (Tabs)
 
@@ -302,6 +303,18 @@
         CGRect fSpec = rowHideSpec.frame; fSpec.origin.y = PixelAlign(curY); rowHideSpec.frame = fSpec;
         [scroll addSubview:rowHideSpec];
         curY = CGRectGetMaxY(rowHideSpec.frame) + kGapBeforeDivider;
+
+        NSString *protectionDetail = @"unavailable";
+        switch (bs_bypass_state()) {
+            case 1: protectionDetail = ML("ready"); break;
+            case 0: protectionDetail = ML("extracting"); break;
+            default: break;
+        }
+        UIView *rowProtection = [self makeStatusRowWithTitle:ML("Protection")
+                                                      detail:protectionDetail];
+        CGRect fProt = rowProtection.frame; fProt.origin.y = PixelAlign(curY); rowProtection.frame = fProt;
+        [scroll addSubview:rowProtection];
+        curY = CGRectGetMaxY(rowProtection.frame) + kGapBeforeDivider;
 
         UIView *hdiv = [self _makeHorizontalDividerInWidth:dividerWidth];
         CGRect dvf = hdiv.frame; dvf.origin.x = PixelAlign(kInsetXDiv); dvf.origin.y = PixelAlign(curY);
