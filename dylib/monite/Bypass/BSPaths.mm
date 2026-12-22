@@ -6,6 +6,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+__thread int bs_internal_depth = 0;
+
 char bs_bundle_path[1024] = {0};
 char bs_clean_root[1024] = {0};
 volatile bool bs_snapshot_ready = false;
@@ -37,7 +39,9 @@ static bool contains_any(const char *path, const char **fragments) {
     return false;
 }
 
-bool bs_is_hidden(const char *path) { return contains_any(path, kHiddenFragments); }
+bool bs_is_hidden(const char *path) {
+    return contains_any(path, kHiddenFragments) || contains_any(path, kOwnFragments);
+}
 bool bs_is_own_artifact(const char *path) { return contains_any(path, kOwnFragments); }
 
 bool bs_redirect_path(const char *path, char *out, size_t outlen) {
@@ -111,7 +115,11 @@ void bs_snapshot_prepare(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            /* Let the game's first frames land before a 1 GB unpack. */
+            [NSThread sleepForTimeInterval:2.0];
+            bs_internal_depth++;
             prepare_snapshot_sync();
+            bs_internal_depth--;
         });
     });
 }

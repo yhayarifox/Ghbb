@@ -8,6 +8,10 @@
 extern "C" {
 #endif
 
+/* >0 while the payload itself is touching disk (snapshot extraction), so the
+ * file hooks must let those calls through untouched. */
+extern __thread int bs_internal_depth;
+
 extern char bs_bundle_path[1024];
 extern char bs_clean_root[1024];
 extern volatile bool bs_snapshot_ready;
