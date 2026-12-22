@@ -18,7 +18,7 @@ BlackSword_CCFLAGS = -x objective-c++ -std=gnu++17 -fobjc-arc -fno-rtti -DNDEBUG
     -Wno-deprecated-declarations -Wno-unused-variable -Wno-unused-value \
     -Wno-unused-function -Wno-unused-parameter -Wno-unused-label \
     -Wno-unknown-warning-option -Wno-nullability-completeness \
-    -I$(THEOS_PROJECT_DIR) -I$(THEOS_PROJECT_DIR)/Bypass
+    -I$(THEOS_PROJECT_DIR) -I$(THEOS_PROJECT_DIR)/Bypass -I$(THEOS_PROJECT_DIR)/fmt
 BlackSword_OBJCCFLAGS = $(BlackSword_CCFLAGS)
 
 BlackSword_FRAMEWORKS = UIKit Foundation Security QuartzCore CoreGraphics CoreText \
