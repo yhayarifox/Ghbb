@@ -56,3 +56,16 @@ Injector/builder
 - Menu window resolution is scene-safe and the icon lives in the system canvas
   overlay, so it floats above the game.
 - `product-1.0.3` deleted; `clean-1.135.1` (decrypted 1.135.1) is the CI base.
+
+## product-1.1.0 (2026-12-22)
+
+- Payload rebuilt from the vesper-x / Fluorite lineage (`dylib/vesper`):
+  `new_bypass.m`, `fishhook.c`, ImGui Metal menu, `hook/` (inline hook +
+  mach exception server). 4.1 MB arm64, MinOS 15.0.
+- IPA state matches that lineage, with the clean container enabled:
+  `FreeFire.app/vesper/FreeFire.app` (pristine, `_CodeSignature` intact) is the
+  read source for bundle paths; the payload itself lives in `Frameworks/`.
+- No zip snapshot. IPA 1,090,321,078 B, SHA-256
+  `b2d1f1262f1a256a3919225d31004e764275c3622c345c64c3a41e546cde18cb`.
+- `product-1.0.4` deleted. CI: 12/12 checks.
+- TrollFools must not be used on this IPA (double injection, BUG-021).
