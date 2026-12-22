@@ -83,3 +83,24 @@ docs/IFIX-ARCHITECTURE.md   mechanism, evidence, gaps, roadmap
 | `patchgen` | ubuntu | verifies the neutral patch + binding discovery against the OB56 dump, uploads `blacksword-payload` (patch, `localconfig.json`, zip) |
 | `patcher` | ubuntu | builds `BlackSword.ipa` (clang+lld), uploads `BlackSword-patcher-ipa` |
 | `app` | ubuntu | static validation of the 3105 Xcode project (no macOS) |
+
+## 2026-12-22 correction — the product app is the donor app, not a rewrite
+
+- The hand-written 90 KB ObjC patcher is **deleted**. It crashed on both buttons
+  (`EXC_CRASH/SIGABRT`, `_objc_terminate` from an ObjC exception inside a
+  background dispatch block) and it was never what was asked for.
+- `app/` is now `PlexusVN/aimlock-hzz` **byte-identical** (verified with
+  `diff -rq`), including `Tests/`, `ReleaseTools/`, `docs/`, the pbxproj with
+  `IPHONEOS_DEPLOYMENT_TARGET = 16.0`, and upstream's build workflow adapted as
+  `.github/workflows/app.yml`. Change behaviour by editing the donor app, never
+  by writing a parallel implementation.
+- **macOS runners are not available to this repo** — proven again: jobs sit
+  queued with `runner_name: ""` and end `cancelled` after 2 s (`macos-14`) or
+  15 min (`macos-15`). The donor's workflow only works because its repo is
+  public. Build locally on a Mac, or from a public mirror/fork (the sources are
+  public upstream, so a mirror discloses nothing).
+- The donor app is **license-gated**: `AuthManager` POSTs
+  `<origin>/api/verify` with key + HWID (`helpers/LicenseVerification.swift`) and
+  downloads patches via `ProtectedDownloadService`. As-is it applies nothing
+  without the author's key, so "run it unchanged and see" also needs a decision
+  about that gate.
