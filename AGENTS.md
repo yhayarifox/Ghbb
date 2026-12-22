@@ -42,3 +42,44 @@ docs/IFIX-ARCHITECTURE.md   mechanism, evidence, gaps, roadmap
 - compiler step is Windows-only (`csc.exe`), portable build is TODO;
 - app builds from the vendored 3105 sources with deployment target 15.0; the
   kernel provider still only covers 17–18.7.1 plus 26/27 routes.
+
+## 2026-12-22 patcher IPA without Xcode + what the aimlock file really is
+
+- **macOS runners are unavailable to this repo** (jobs queue ~15 min, get
+  cancelled with `runner_name: ""` and zero steps). Everything iOS must build on
+  ubuntu: `patcher/build.sh` cross-compiles `main.m` with clang + lld against
+  `theos/sdks` `iPhoneOS16.5.sdk` and zips `Payload/` into an IPA. Verified:
+  artifact `BlackSword-patcher-ipa`, arm64 Mach-O, 17 KB.
+- The patcher is 90 KB of Objective-C with **no kernel exploit**. It writes
+  `Documents/localconfig.json` + `Documents/Assembly-CSharp-patch.bytes` into
+  the Free Fire container using entitlements (`platform-application` +
+  `com.apple.security.exception.files.absolute-path.read-write`), resolving the
+  container via `LSApplicationProxy.dataContainerURL` and falling back to the
+  MCM metadata scan.
+- `localconfig.json` is **lowercase**, 40 bytes,
+  `{"testCodePatch":true,"resetGuest":true}` — recovered from a working
+  injector (`Lixense/ff-ace-anticheat-analysis`), together with the fact that
+  the reference patch verifies against our OB56 dump (0 errors, only
+  Android-only externals warn).
+- The file distributed by aimlock
+  (`assembly-csharp-patch.w49J...~3D`, 150 512 B) is **not** patch bytes: it is
+  a plain UnityFS v8 bundle (flags 0x243, LZ4HC, one stored block, node
+  `CAB-fb083c06...`) whose `TextAsset` named `Assembly-CSharp-patch` is
+  147 500 bytes of high-entropy **encrypted** data (no IFix magic, no `dIFix`
+  string). The key is not public; `UnityPy`'s metadata-derived brute force
+  returns `None`. `tools/unpack_unityfs.py` reproduces the unpack.
+- Two delivery shapes exist: raw `.bytes` (stock IFix `PatchManager`, what
+  `patchgen` emits) and the encrypted `CodePatch` bundle (native loader, asset
+  name `Assembly-CSharp-patch`). Ship the raw form until we can build the
+  bundle ourselves.
+- `patcher/payload/Assembly-CSharp-patch.bytes` currently holds a
+  **third-party reference patch** (20 867 B, ESP) purely to exercise the
+  delivery path. It is not our product; replace it with `patchgen` output.
+
+## CI contract (current)
+
+| workflow | runner | produces |
+|---|---|---|
+| `patchgen` | ubuntu | verifies the neutral patch + binding discovery against the OB56 dump, uploads `blacksword-payload` (patch, `localconfig.json`, zip) |
+| `patcher` | ubuntu | builds `BlackSword.ipa` (clang+lld), uploads `BlackSword-patcher-ipa` |
+| `app` | ubuntu | static validation of the 3105 Xcode project (no macOS) |
