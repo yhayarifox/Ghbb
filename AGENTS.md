@@ -1,4 +1,32 @@
-# AGENTS.md — BlackSword Injector
+# AGENTS.md — BlackSword for Free Fire
+
+**Current product (2026-12-22): one signed IPA.** `builder/` turns a clean
+Free Fire 1.135.1 IPA into `FreeFire-BlackSword-1.135.1.ipa` — payload inside,
+snapshot bypass inside, no key, no server, no injector app. Pipeline:
+
+```
+payload job (ubuntu + theos)  ->  dylib/monite/packages/Monite.dylib
+ipa job     (ubuntu + ldid)   ->  builder/make_ipa.py -> verify_ipa.py (14 checks)
+.github/workflows/build-ff-ipa.yml is the only shipping workflow
+```
+
+Hard rules learned the hard way:
+
+* **Never truncate a Mach-O before ldid runs.** `ldid` asserts `end <= size`
+  when `__LINKEDIT` no longer matches the file. Insert the load command next to
+  the existing signature and let ldid replace it (builder/machotool.py).
+* **Every Mach-O in the bundle must be re-signed** (launcher, UnityFramework,
+  DataDomeSDK, payload). A stale CodeDirectory page is the `cs_invalid_page`
+  SIGBUS of BUG-008 — `verify_ipa.py` fails the build instead.
+* **The payload must not see its own artifacts.** `bs_is_hidden` hides
+  `Monite.dylib` / `blacksword.zip` from the first frame; `bs_internal_depth`
+  keeps the extractor's own `open`/`stat` calls on the real filesystem.
+* **Snapshot first, then redirect.** `blacksword.zip` holds the pristine
+  bundle; reads under the live bundle are rewritten to the extracted copy only
+  once it is ready (marker file = zip size).
+* Don't add a second workflow that builds the same payload (BUG-012).
+
+Legacy trees below are kept for research only.
 
 Two trees, one payload:
 
