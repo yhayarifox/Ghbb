@@ -7,6 +7,9 @@
 
 #include <dlfcn.h>
 #include <ifaddrs.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <stdint.h>
 #include <net/if.h>
 #include <string.h>
 #include <sys/mount.h>
@@ -71,20 +74,113 @@ static int hook_getifaddrs(struct ifaddrs **list) {
     return result;
 }
 
+/* Image hiding works by index compaction rather than name spoofing: a detector
+ * that walks _dyld_image_count() and then asks for header/name/slide i sees a
+ * consistent list of game images only. */
+static uint32_t (*orig_image_count)(void);
 static const char *(*orig_image_name)(uint32_t);
-static const char *hook_image_name(uint32_t index) {
-    const char *name = orig_image_name ? orig_image_name(index) : NULL;
-    if (name && bs_is_own_artifact(name)) return "/usr/lib/libobjc.A.dylib";
-    return name;
+static const struct mach_header *(*orig_image_header)(uint32_t);
+static intptr_t (*orig_image_slide)(uint32_t);
+
+#define BS_MAX_IMAGES 1024
+static bool g_hidden_image[BS_MAX_IMAGES];
+static uint32_t g_hidden_total = 0;
+static uint32_t g_scan_count = 0;
+
+static void refresh_image_mask(void) {
+    if (!orig_image_count || !orig_image_name) return;
+    uint32_t total = orig_image_count();
+    if (total > BS_MAX_IMAGES) total = BS_MAX_IMAGES;
+    if (total == g_scan_count) return;
+    g_hidden_total = 0;
+    for (uint32_t index = 0; index < total; index++) {
+        const char *name = orig_image_name(index);
+        g_hidden_image[index] = (name && bs_is_own_artifact(name));
+        if (g_hidden_image[index]) g_hidden_total++;
+    }
+    g_scan_count = total;
 }
 
-static const struct mach_header *(*orig_image_header)(uint32_t);
-static const struct mach_header *hook_image_header(uint32_t index) {
-    const char *name = orig_image_name ? orig_image_name(index) : NULL;
-    if (name && bs_is_own_artifact(name)) {
-        return orig_image_header ? orig_image_header(0) : NULL;
+static bool visible_index(uint32_t visible, uint32_t *raw) {
+    refresh_image_mask();
+    uint32_t seen = 0;
+    for (uint32_t index = 0; index < g_scan_count; index++) {
+        if (g_hidden_image[index]) continue;
+        if (seen == visible) { *raw = index; return true; }
+        seen++;
     }
-    return orig_image_header ? orig_image_header(index) : NULL;
+    return false;
+}
+
+static uint32_t hook_image_count(void) {
+    refresh_image_mask();
+    return g_scan_count - g_hidden_total;
+}
+
+static const char *hook_image_name(uint32_t index) {
+    uint32_t raw = 0;
+    if (!visible_index(index, &raw)) return NULL;
+    return orig_image_name ? orig_image_name(raw) : NULL;
+}
+
+static const struct mach_header *hook_image_header(uint32_t index) {
+    uint32_t raw = 0;
+    if (!visible_index(index, &raw)) return NULL;
+    return orig_image_header ? orig_image_header(raw) : NULL;
+}
+
+static intptr_t hook_image_slide(uint32_t index) {
+    uint32_t raw = 0;
+    if (!visible_index(index, &raw)) return 0;
+    return orig_image_slide ? orig_image_slide(raw) : 0;
+}
+
+/* Classes of the payload live inside the payload's own segments. */
+static uintptr_t g_own_low = 0;
+static uintptr_t g_own_high = 0;
+
+static void compute_own_range(void) {
+    Dl_info info;
+    if (!dladdr((void *)&compute_own_range, &info) || !info.dli_fbase) return;
+    const struct mach_header_64 *header = (const struct mach_header_64 *)info.dli_fbase;
+    const struct load_command *cursor = (const struct load_command *)(header + 1);
+    intptr_t slide = 0;
+    for (uint32_t index = 0; index < header->ncmds; index++) {
+        if (cursor->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *segment = (const struct segment_command_64 *)cursor;
+            if (strcmp(segment->segname, "__TEXT") == 0) {
+                slide = (intptr_t)header - (intptr_t)segment->vmaddr;
+                break;
+            }
+        }
+        if (cursor->cmdsize == 0) return;
+        cursor = (const struct load_command *)((const uint8_t *)cursor + cursor->cmdsize);
+    }
+    if (slide == 0) return;
+    uintptr_t low = UINTPTR_MAX, high = 0;
+    cursor = (const struct load_command *)(header + 1);
+    for (uint32_t index = 0; index < header->ncmds; index++) {
+        if (cursor->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *segment = (const struct segment_command_64 *)cursor;
+            if (segment->vmsize) {
+                uintptr_t start = (uintptr_t)slide + (uintptr_t)segment->vmaddr;
+                uintptr_t stop = start + segment->vmsize;
+                if (start < low) low = start;
+                if (stop > high) high = stop;
+            }
+        }
+        if (cursor->cmdsize == 0) return;
+        cursor = (const struct load_command *)((const uint8_t *)cursor + cursor->cmdsize);
+    }
+    g_own_low = low;
+    g_own_high = high;
+}
+
+static bool bs_class_is_ours(Class candidate) {
+    if (!g_own_low) compute_own_range();
+    if (!g_own_low) return false;
+    uintptr_t address = (uintptr_t)candidate;
+    return address >= g_own_low && address < g_own_high;
 }
 
 static int (*orig_class_list)(Class *, int);
@@ -97,6 +193,7 @@ static int hook_class_list(Class *buffer, int count) {
         if (!candidate) continue;
         const char *name = class_getName(candidate);
         if (name && (strncmp(name, "Monite", 6) == 0 || strncmp(name, "BS", 2) == 0)) continue;
+        if (bs_class_is_ours(candidate)) continue;
         buffer[kept++] = candidate;
     }
     return kept;
@@ -153,8 +250,10 @@ int bs_install_antidebug(void) {
         {"statfs", (void *)hook_statfs, (void **)&orig_statfs},
         {"fork", (void *)hook_fork, (void **)&orig_fork},
         {"getifaddrs", (void *)hook_getifaddrs, (void **)&orig_getifaddrs},
+        {"_dyld_image_count", (void *)hook_image_count, (void **)&orig_image_count},
         {"_dyld_get_image_name", (void *)hook_image_name, (void **)&orig_image_name},
         {"_dyld_get_image_header", (void *)hook_image_header, (void **)&orig_image_header},
+        {"_dyld_get_image_vmaddr_slide", (void *)hook_image_slide, (void **)&orig_image_slide},
         {"objc_getClassList", (void *)hook_class_list, (void **)&orig_class_list},
         {"objc_getClass", (void *)hook_objc_getClass, (void **)&orig_objc_getClass},
         {"SecCodeCheckValidity", (void *)hook_sec_check, (void **)&orig_sec_check},
