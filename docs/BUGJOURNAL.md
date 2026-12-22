@@ -424,3 +424,92 @@ UnityFramework` in-process. Nothing is extracted to disk at runtime — the
 Conclusion: the industry approach for this class of product is plain dylib
 injection with in-memory hooks. Our snapshot/path-redirect layer was the
 outlier, and it is now removed.
+
+---
+
+## BUG-021 — TrollFools on a pre-injected IPA injects the payload twice
+
+Manifest (user's TrollFools log, 2026-12-22 10:07):
+```
+rm -rf .../PersistentPlugins/com.dts.freefireth/BlackSword.dylib
+cp -rfp .../FreeFire.app/Frameworks/BlackSword.dylib .../PersistentPlugins/...
+Linked dylibs (2): ["FreeFire", "BlackSword.dylib"]
+Sorted Mach-Os ["BlackSword.dylib"]
+Unable to find any modified Mach-Os
+```
+Root cause: TrollFools recognises its own injection marker in the launcher's
+load commands. Our launcher carries `LC_LOAD_DYLIB @rpath/BlackSword.dylib`,
+which TrollFools does not own, so "Unable to find any modified Mach-Os" — it
+then injects its own `@executable_path/Frameworks/BlackSword.dylib` on top.
+The dylib is loaded twice: two constructors, two Metal/ImGui instances, two
+menu hosts, and a launcher whose signature no longer matches.
+
+Fix: the product must be installed and launched as-is; TrollFools is only for
+plain App Store IPAs. Release notes say so.
+
+Status: FIXED (documentation; the IPA is unchanged).
+
+Lesson: never combine a pre-injected IPA with a runtime injector. If a user
+reports an instant exit right after using TrollFools, the first thing to check
+is a duplicated load command, not the payload.
+
+---
+
+## NOTE — vesper-x (`bilalslaoui2098-hub/dylib-vesper-x-`) reverse
+
+What the repo actually ships (Makefile `DARK_FILES`):
+`new_bypass.m`, `fishhook.c`, `ImGuiDrawView.mm`, `Esp/*`, `IMGUI/*`,
+`hook/hook.c`, `hook/mach_excServer.c`.
+
+- **The clean-environment code is not compiled.** `bypass.mm` (which contains
+  `cache_paths()` → `<bundle>/vesper/FreeFire.app`, the `fopen`/`stat`
+  redirect and the ObjC swizzles) is absent from `DARK_FILES`; `hook.c`'s
+  `g_clean_prefix` is therefore never set and `redirect_to_clean_c()` is dead.
+  There is no zip and no unpacking anywhere in the repo.
+- What *is* active in `new_bypass.m`: fishhook rebinds of `open/stat/fopen/
+  access/opendir/readlink/getxattr/...` (jailbreak paths → ENOENT), dyld image
+  and ObjC class hiding, `ptrace`/`sysctl`/`getenv`/`setenv`/`fork`/`statfs`/
+  `getifaddrs` neutralisation, UnityFramework MD5 + SHA-256 spoofing to fixed
+  "clean" values, `task_info(TASK_DYLD_INFO)` blanking, `vm_read*` hooks.
+- Boot order: `ctor` → `newbypass_install()` (rebinds + a detached thread that
+  waits for UnityFramework and rebinds again 0.5 s later); the menu is created
+  5 s after `UIApplicationDidFinishLaunching` inside `@try/@catch`.
+
+Decision for our product: keep their file set and boot order, and **enable**
+the clean-container layer they left out — `new_bypass.m` now sets
+`g_clean_prefix` and redirects `fopen`/`stat` (whole bundle) plus
+`NSFileManager.fileExistsAtPath:` / `NSData.dataWithContentsOfFile:` (the
+UnityFramework paths) to `<bundle>/vesper/FreeFire.app`. The IPA ships that
+copy pristine (`_CodeSignature` untouched).
+
+---
+
+## BUG-022 — `--clean-copy` also produced the zip snapshot (2.17 GB IPA)
+
+Manifest: first vesper build produced a 2,170,954,839-byte IPA and the verifier
+reported both "snapshot present" and "clean container".
+
+Root cause: the CI step replaced `--no-snapshot` with `--clean-copy`, so the
+snapshot step ran as well (two copies of the bundle plus a 520 MB zip).
+
+Fix: `--clean-copy` now implies `--no-snapshot`. IPA is 1,090,321,078 B.
+
+Status: FIXED.
+
+---
+
+## BUG-023 — donor header declares class methods that are instance methods
+
+Manifest: `-Werror,-Wincomplete-implementation` ×14 —
+`method definition for 'toggleSpeedX2:' not found` … for six toggles.
+
+Root cause: `Esp/ImGuiDrawView.h` declares `+ (void)toggleScope:(BOOL)` etc.,
+while `ImGuiDrawView.mm` implements `- (void)toggleScope:(BOOL)`. The donor
+builds with `THEOS_NO_DEFAULTS = 1`, so `-Werror` was off and the mismatch was
+invisible. Callers use `[self toggleScope:…]` (instance), so the runtime was
+never affected.
+
+Fix: header declares them as instance methods; our Makefile also passes
+`-Wno-error` last (donor code is warning-heavy by design).
+
+Status: FIXED.
