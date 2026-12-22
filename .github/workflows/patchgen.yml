@@ -1,0 +1,37 @@
+name: patchgen
+
+on:
+  push:
+    paths: ['patchgen/**', 'dump/**', 'docs/**', '.github/workflows/patchgen.yml']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: tools + neutral patch against the OB56 dump
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch OB56 dump
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./dump/fetch_dump.sh
+      - name: Neutral patch parses in this build dialect
+        run: |
+          python3 patchgen/tools/verify_ifix_patch.py \
+            --dump dump/ob56-20261216/dump.cs \
+            --json /tmp/neutral.json \
+            patchgen/baseline/Assembly-CSharp-patch-neutral.bytes
+          python3 -c "import json;r=json.load(open('/tmp/neutral.json'));assert not r['errors'],r['errors'];print('dialect',r['format']['dialect'])"
+      - name: Binding discovery runs
+        run: |
+          mkdir -p /tmp/gen
+          python3 patchgen/tools/update_from_dump.py \
+            --dump dump/ob56-20261216/dump.cs \
+            --template patchgen/src/ESPLogic.template.cs \
+            --generated /tmp/gen --no-readme
+          wc -l /tmp/gen/bindings.tsv

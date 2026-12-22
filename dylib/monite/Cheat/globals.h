@@ -1,1 +1,0 @@
-extern inline void ESPEnsureOverlayBelowMenuView(UIWindow *menuWindow, UIView *menuTopView);

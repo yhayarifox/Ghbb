@@ -1,8 +1,0 @@
-Package: com.blacksword.menu
-Name: BlackSword
-Version: 1.1.0
-Architecture: iphoneos-arm
-Description: BlackSword payload for Free Fire
-Maintainer: BlackSword
-Author: BlackSword
-Section: Tweaks

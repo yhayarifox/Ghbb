@@ -1,0 +1,89 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var language
+    @EnvironmentObject private var appState: AppState
+    @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.vietnamese.rawValue
+    @ObservedObject private var updateManager = UpdateManager.shared
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        AppLogo()
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Aimlock Hzz").font(.headline)
+                            Text(language.text("common.version", appVersion))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    HStack {
+                        Text("Bản cập nhật")
+                        Spacer()
+                        if updateManager.isChecking {
+                            ProgressView()
+                                .scaleEffect(0.8)
+                                .tint(AppTheme.statusInfo)
+                        } else {
+                            Button("Kiểm tra") {
+                                updateManager.checkForUpdate(showFeedback: true)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.statusInfo)
+                        }
+                    }
+                    if let msg = updateManager.lastCheckedMessage {
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(updateManager.updateOffer != nil ? AppTheme.statusInfo : AppTheme.statusSuccess)
+                    }
+                }
+
+                Section(language.text("settings.language")) {
+                    Picker(language.text("settings.language"), selection: $languageCode) {
+                        ForEach(AppLanguage.allCases) { option in
+                            Text(option.displayName).tag(option.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                Section(language.text("common.device")) {
+                    LabeledContent(language.text("dashboard.hardware_model"), value: AppInfo.displayMachineName)
+                    LabeledContent(language.text("settings.ios_version"), value: "\(AppInfo.osVersion) (\(AppInfo.osBuild))")
+                }
+
+
+                Section {
+                    HStack {
+                        Text(language.text("settings.current_version"))
+                        Spacer()
+                        Text(appState.isSupported ? "Được hỗ trợ" : "Chưa được hỗ trợ")
+                        .foregroundStyle(appState.isSupported ? AppTheme.statusSuccess : AppTheme.statusError)
+                    }
+                }
+            }
+            .tint(AppTheme.accent)
+            .navigationTitle(language.text("settings.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(language.text("common.done")) { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+
+    private var appVersion: String {
+        AppUpdateChecker.currentVersion
+    }
+
+}
