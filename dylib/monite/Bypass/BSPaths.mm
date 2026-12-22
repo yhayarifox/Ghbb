@@ -121,9 +121,8 @@ void bs_snapshot_prepare(void) {
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             /* Let the game's first frames land before a 1 GB unpack. */
-            [NSThread sleepForTimeInterval:2.0];
             bs_internal_depth++;
-            prepare_snapshot_sync();
+            @autoreleasepool { prepare_snapshot_sync(); }
             bs_internal_depth--;
         });
     });

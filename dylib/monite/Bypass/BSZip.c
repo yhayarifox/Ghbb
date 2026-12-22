@@ -49,6 +49,49 @@ static bool write_file(const char *path, const uint8_t *data, size_t size, mode_
     return true;
 }
 
+static bool inflate_stream_to_file(const uint8_t *src, size_t src_len,
+                                   const char *path, mode_t mode) {
+    make_parents(path);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, mode ? mode : 0644);
+    if (fd < 0) return false;
+
+    z_stream stream;
+    memset(&stream, 0, sizeof(stream));
+    if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) { close(fd); return false; }
+
+    uint8_t out[65536];
+    size_t in_offset = 0;
+    bool ok = true;
+    int rc = Z_OK;
+    while (rc != Z_STREAM_END) {
+        if (stream.avail_in == 0) {
+            size_t chunk = src_len > in_offset ? src_len - in_offset : 0;
+            if (chunk == 0) { ok = false; break; }
+            if (chunk > (1u << 20)) chunk = 1u << 20;
+            stream.next_in = (Bytef *)(src + in_offset);
+            stream.avail_in = (uInt)chunk;
+            in_offset += chunk;
+        }
+        stream.next_out = out;
+        stream.avail_out = sizeof(out);
+        rc = inflate(&stream, Z_NO_FLUSH);
+        if (rc != Z_OK && rc != Z_STREAM_END) { ok = false; break; }
+        size_t have = sizeof(out) - stream.avail_out;
+        size_t written = 0;
+        while (written < have) {
+            ssize_t n = write(fd, out + written, have - written);
+            if (n <= 0) { ok = false; break; }
+            written += (size_t)n;
+        }
+        if (!ok) break;
+    }
+    inflateEnd(&stream);
+    close(fd);
+    if (ok) chmod(path, mode ? mode : 0644);
+    else unlink(path);
+    return ok;
+}
+
 static bool inflate_to(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len) {
     z_stream stream;
     memset(&stream, 0, sizeof(stream));
@@ -116,35 +159,35 @@ bool bs_unzip(const char *zip_path, const char *dest_dir) {
             mode_t mode = (mode_t)((external >> 16) & 0777);
             bool is_symlink = ((external >> 16) & 0xF000) == 0xA000;
 
-            uint8_t *data = (uint8_t *)payload;
-            uint8_t *heap = NULL;
-            if (method == 8) {
-                heap = malloc(uncompressed ? uncompressed : 1);
-                if (!heap || !inflate_to(payload, compressed, heap, uncompressed)) {
-                    free(heap);
-                    ok = false;
-                    break;
-                }
-                data = heap;
-            } else if (method != 0) {
-                ok = false;
-                break;
-            }
+            if (method != 0 && method != 8) { ok = false; break; }
 
             if (is_symlink) {
+                /* Link targets are tiny; keep them in memory. */
+                uint8_t *heap = NULL;
+                const uint8_t *data = payload;
+                if (method == 8) {
+                    heap = malloc(uncompressed ? uncompressed + 1 : 2);
+                    if (!heap || !inflate_to(payload, compressed, heap, uncompressed)) {
+                        free(heap);
+                        ok = false;
+                        break;
+                    }
+                    data = heap;
+                }
                 char target[2048];
                 size_t copy = uncompressed < sizeof(target) - 1 ? uncompressed : sizeof(target) - 1;
                 memcpy(target, data, copy);
                 target[copy] = 0;
+                free(heap);
                 make_parents(path);
                 unlink(path);
                 symlink(target, path);
-            } else if (!write_file(path, data, uncompressed, mode)) {
-                free(heap);
-                ok = false;
-                break;
+            } else {
+                bool stored_ok = (method == 0)
+                    ? write_file(path, payload, uncompressed, mode)
+                    : inflate_stream_to_file(payload, compressed, path, mode);
+                if (!stored_ok) { ok = false; break; }
             }
-            free(heap);
         }
 
         g_extracted++;

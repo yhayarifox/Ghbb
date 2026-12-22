@@ -1,5 +1,15 @@
 # Changelog — BlackSword for Free Fire
 
+## product-1.0.3 — 2026-12-22
+
+- Snapshot extraction streams each deflate entry straight to disk: peak
+  allocation per file drops from the entry size (UnityFramework is 207 MB) to
+  a 64 KB buffer, so first launch cannot jetsam on 3 GB devices. Verified
+  byte-exact against 400 random entries of the shipped snapshot.
+- Extraction starts immediately (no 2 s delay) inside an autorelease pool, so
+  the window in which the game could read the live bundle is as short as
+  possible.
+
 ## product-1.0.2 — 2026-12-22
 
 - Settings row **Protection** (`ready` / `extracting` / `unavailable`).
