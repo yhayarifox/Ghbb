@@ -1,0 +1,79 @@
+{
+  "warning": "PUBLIC TEST FIXTURE ONLY. All included keys and plaintext are intentionally public. Never trust this signer in production.",
+  "protocol": "novax-artifact-v1",
+  "signerPublicKeyPEM": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzAJ6MwxHwY642IrsxoWn\nVQZpVH37D1rkf9JHRZH16DWLrH8B3qI3WFnR/RcGAVY1ntmkw5ySQiFCktkTmRO5\nSmwwePCTPdCMNyOHjfrA7ajrtPWJdkBtKwITRgvyONPK94I+yOyCbOshzT+aoiXU\na+YvNxrOsG+HfwawVCDD3mEonm1ByAJuddTHputHSbhGrWpUq0GH0A0h191BSbKR\nn4kLYsmAjwXv7ojdrx2cjJnvuEd45AePZMYQvFC4SaZObtdlqGJRg22hRGP1D4sI\n2Q8DRy50p0kEvRGcjRgl2SPT2PLSSY5/Or97iLLk5489NXvAYHfvtE9FrtwMEGKi\n0QIDAQAB\n-----END PUBLIC KEY-----\n",
+  "signerPublicKeyPKCS1Base64": "MIIBCgKCAQEAzAJ6MwxHwY642IrsxoWnVQZpVH37D1rkf9JHRZH16DWLrH8B3qI3WFnR/RcGAVY1ntmkw5ySQiFCktkTmRO5SmwwePCTPdCMNyOHjfrA7ajrtPWJdkBtKwITRgvyONPK94I+yOyCbOshzT+aoiXUa+YvNxrOsG+HfwawVCDD3mEonm1ByAJuddTHputHSbhGrWpUq0GH0A0h191BSbKRn4kLYsmAjwXv7ojdrx2cjJnvuEd45AePZMYQvFC4SaZObtdlqGJRg22hRGP1D4sI2Q8DRy50p0kEvRGcjRgl2SPT2PLSSY5/Or97iLLk5489NXvAYHfvtE9FrtwMEGKi0QIDAQAB",
+  "recipientPrivateKeyHex": "0000000000000000000000000000000000000000000000000000000000000001",
+  "recipientPublicKeyX963": "BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfU=",
+  "expectedPlaintextUTF8": "NovaX official artifact interoperability fixture v1.\n",
+  "expectedPlaintextHex": "4e6f766158206f6666696369616c20617274696661637420696e7465726f7065726162696c69747920666978747572652076312e0a",
+  "signedManifest": {
+    "protocol": "novax-artifact-v1",
+    "type": "manifest",
+    "algorithm": "RS256",
+    "keyId": "fixture-rsa-2048",
+    "body": {
+      "artifactId": "00000000-0000-4000-8000-000000000004",
+      "releaseId": "00000000-0000-4000-8000-000000000005",
+      "releaseVersion": 7,
+      "variant": "ffth",
+      "kind": "package",
+      "fileName": "fixture.3105",
+      "plaintextSHA256": "751e9c7719b08671d8227f2ab8fdae2f202e4ef6e1fa35af19f65a43369ac43b",
+      "plaintextSize": 53,
+      "contentEncryption": {
+        "algorithm": "A256GCM",
+        "nonce": "3R2xUrU5gEiYOKTA",
+        "tag": "R3OKspTmxuf3jDOH6mgSNw=="
+      },
+      "ciphertextSHA256": "f7ecdad12cbdc22210205db7ef09335756a00e0487eacf99383dbed3465664c5",
+      "ciphertextSize": 53
+    },
+    "signature": "NhDXl2h8XZBxeIWUwzn2UwJKmNDmy4/dbujtjw1bWsTqF26vhmFEPC/pnmZSEWKdYv68GcmIuG7U54RG4Pk7GA+XNjFy+WkUNgBu2/MDFJW/8+v+Xl5BTyAEhUG8OEnSJQTSLtFG9IsqpMCDV1HjXIvO5P7/851Q6OghSIg1Wpx2uUJr7BXCwb5+qqJP5BWRWnIegjaWf9xxGq8G/rngwFtC65QO2QjKzr0o0Lu7aiwc5mcLRv43pYFTcJE9ocA/RLLllRX9HEvzS3dhXEy53YLo0Em95lt/5pcrRPK7txUpYaFVM3ExxhnWXuZC7DgWZ0bLZN7qvwZXKXzND1jeJA=="
+  },
+  "signedGrant": {
+    "protocol": "novax-artifact-v1",
+    "type": "grant",
+    "algorithm": "RS256",
+    "keyId": "fixture-rsa-2048",
+    "body": {
+      "grantId": "00000000-0000-4000-8000-000000000003",
+      "artifactId": "00000000-0000-4000-8000-000000000004",
+      "manifestDigest": "efb56f4302ce5619401f2f6b207a7e7ed904861588eec673c7d0ea14743fdaab",
+      "recipientId": "00000000-0000-4000-8000-000000000001",
+      "recipientKeySHA256": "698bea63dc44a344663ff1429aea10842df27b6b991ef25866b2c6c02cdcc5be",
+      "sessionId": "00000000-0000-4000-8000-000000000002",
+      "requestNonce": "0102030405060708090a0b0c0d0e0f10",
+      "issuedAt": 1730000000,
+      "expiresAt": 1730000120,
+      "keyEnvelope": {
+        "algorithm": "P256-ECDH-HKDF-SHA256-A256GCM",
+        "ephemeralPublicKey": "BEFaucgQ2Kars1F62X/y5AnTKFaie81dGLqaoN03trjEh8njg6hhk0a2MogUzSJxGHDTqSBxfkFYEj1ZirxCDXk=",
+        "salt": "hNNGTl3gMcXSqMEbRNXY0GYaxNrPdEVUrUfiTLeat84=",
+        "nonce": "HE98THsb3zOrABrF",
+        "ciphertext": "wEMfrdUWQN+ICqtas/MU5L/Ppx15CsikeRBwsFGLN7U=",
+        "tag": "Wfz08yyU0UqEZE5ugb/4wA=="
+      }
+    },
+    "signature": "IeYRLKaFYpy/FLe7So7G4ZtMoYDPWerBIbmiDulN1pDSvxbS+dQiyDSLrx5ekFnLbCBvfh9MjMH2Jxgsi7ejC2c6qhX7WpvFbvvUmzkWWfZcvQm0Nu4d4QstsnbUVQEyjlSX4BTRL+ocNcR1deMVsl7NP68d8TzRQipm9pz54pPqNNWp+Qe3RWdexWIIa+hNnsdgbneEV5KnkBP1U9mFxiJ5hz2AwQFILE5m3XiD6X8YOsvZNCJHDmHAjPWwwN9436T+cvgrfZTtV6cMUrNHxTBE2UyMzPSQcGt3sj+t04PxgCpKZ2tvqDBcLOdWWv/AEw/f6tCxZg5k4cs4oCUWjw=="
+  },
+  "ciphertextBase64": "rV6JVdQYHohacB4OjVYmlZ7uKmMkCIX62CaHgzf5pfZ/iix0q6Qxb38gUT5qkHp/RtG9U0I=",
+  "verificationContext": {
+    "now": 1730000001,
+    "recipientId": "00000000-0000-4000-8000-000000000001",
+    "sessionId": "00000000-0000-4000-8000-000000000002",
+    "requestNonce": "0102030405060708090a0b0c0d0e0f10"
+  },
+  "expected": {
+    "manifestSignatureInputUTF8": "{\"algorithm\":\"RS256\",\"body\":{\"artifactId\":\"00000000-0000-4000-8000-000000000004\",\"ciphertextSHA256\":\"f7ecdad12cbdc22210205db7ef09335756a00e0487eacf99383dbed3465664c5\",\"ciphertextSize\":53,\"contentEncryption\":{\"algorithm\":\"A256GCM\",\"nonce\":\"3R2xUrU5gEiYOKTA\",\"tag\":\"R3OKspTmxuf3jDOH6mgSNw==\"},\"fileName\":\"fixture.3105\",\"kind\":\"package\",\"plaintextSHA256\":\"751e9c7719b08671d8227f2ab8fdae2f202e4ef6e1fa35af19f65a43369ac43b\",\"plaintextSize\":53,\"releaseId\":\"00000000-0000-4000-8000-000000000005\",\"releaseVersion\":7,\"variant\":\"ffth\"},\"keyId\":\"fixture-rsa-2048\",\"protocol\":\"novax-artifact-v1\",\"type\":\"manifest\"}",
+    "grantSignatureInputUTF8": "{\"algorithm\":\"RS256\",\"body\":{\"artifactId\":\"00000000-0000-4000-8000-000000000004\",\"expiresAt\":1730000120,\"grantId\":\"00000000-0000-4000-8000-000000000003\",\"issuedAt\":1730000000,\"keyEnvelope\":{\"algorithm\":\"P256-ECDH-HKDF-SHA256-A256GCM\",\"ciphertext\":\"wEMfrdUWQN+ICqtas/MU5L/Ppx15CsikeRBwsFGLN7U=\",\"ephemeralPublicKey\":\"BEFaucgQ2Kars1F62X/y5AnTKFaie81dGLqaoN03trjEh8njg6hhk0a2MogUzSJxGHDTqSBxfkFYEj1ZirxCDXk=\",\"nonce\":\"HE98THsb3zOrABrF\",\"salt\":\"hNNGTl3gMcXSqMEbRNXY0GYaxNrPdEVUrUfiTLeat84=\",\"tag\":\"Wfz08yyU0UqEZE5ugb/4wA==\"},\"manifestDigest\":\"efb56f4302ce5619401f2f6b207a7e7ed904861588eec673c7d0ea14743fdaab\",\"recipientId\":\"00000000-0000-4000-8000-000000000001\",\"recipientKeySHA256\":\"698bea63dc44a344663ff1429aea10842df27b6b991ef25866b2c6c02cdcc5be\",\"requestNonce\":\"0102030405060708090a0b0c0d0e0f10\",\"sessionId\":\"00000000-0000-4000-8000-000000000002\"},\"keyId\":\"fixture-rsa-2048\",\"protocol\":\"novax-artifact-v1\",\"type\":\"grant\"}",
+    "manifestCanonicalUTF8": "{\"algorithm\":\"RS256\",\"body\":{\"artifactId\":\"00000000-0000-4000-8000-000000000004\",\"ciphertextSHA256\":\"f7ecdad12cbdc22210205db7ef09335756a00e0487eacf99383dbed3465664c5\",\"ciphertextSize\":53,\"contentEncryption\":{\"algorithm\":\"A256GCM\",\"nonce\":\"3R2xUrU5gEiYOKTA\",\"tag\":\"R3OKspTmxuf3jDOH6mgSNw==\"},\"fileName\":\"fixture.3105\",\"kind\":\"package\",\"plaintextSHA256\":\"751e9c7719b08671d8227f2ab8fdae2f202e4ef6e1fa35af19f65a43369ac43b\",\"plaintextSize\":53,\"releaseId\":\"00000000-0000-4000-8000-000000000005\",\"releaseVersion\":7,\"variant\":\"ffth\"},\"keyId\":\"fixture-rsa-2048\",\"protocol\":\"novax-artifact-v1\",\"signature\":\"NhDXl2h8XZBxeIWUwzn2UwJKmNDmy4/dbujtjw1bWsTqF26vhmFEPC/pnmZSEWKdYv68GcmIuG7U54RG4Pk7GA+XNjFy+WkUNgBu2/MDFJW/8+v+Xl5BTyAEhUG8OEnSJQTSLtFG9IsqpMCDV1HjXIvO5P7/851Q6OghSIg1Wpx2uUJr7BXCwb5+qqJP5BWRWnIegjaWf9xxGq8G/rngwFtC65QO2QjKzr0o0Lu7aiwc5mcLRv43pYFTcJE9ocA/RLLllRX9HEvzS3dhXEy53YLo0Em95lt/5pcrRPK7txUpYaFVM3ExxhnWXuZC7DgWZ0bLZN7qvwZXKXzND1jeJA==\",\"type\":\"manifest\"}",
+    "manifestDigest": "efb56f4302ce5619401f2f6b207a7e7ed904861588eec673c7d0ea14743fdaab",
+    "contentAADUTF8": "{\"algorithm\":\"A256GCM\",\"artifactId\":\"00000000-0000-4000-8000-000000000004\",\"fileName\":\"fixture.3105\",\"kind\":\"package\",\"nonce\":\"3R2xUrU5gEiYOKTA\",\"plaintextSHA256\":\"751e9c7719b08671d8227f2ab8fdae2f202e4ef6e1fa35af19f65a43369ac43b\",\"plaintextSize\":53,\"protocol\":\"novax-artifact-v1\",\"purpose\":\"artifact-content\",\"releaseId\":\"00000000-0000-4000-8000-000000000005\",\"releaseVersion\":7,\"variant\":\"ffth\"}",
+    "grantAADUTF8": "{\"algorithm\":\"P256-ECDH-HKDF-SHA256-A256GCM\",\"artifactId\":\"00000000-0000-4000-8000-000000000004\",\"ephemeralPublicKey\":\"BEFaucgQ2Kars1F62X/y5AnTKFaie81dGLqaoN03trjEh8njg6hhk0a2MogUzSJxGHDTqSBxfkFYEj1ZirxCDXk=\",\"expiresAt\":1730000120,\"grantId\":\"00000000-0000-4000-8000-000000000003\",\"issuedAt\":1730000000,\"manifestDigest\":\"efb56f4302ce5619401f2f6b207a7e7ed904861588eec673c7d0ea14743fdaab\",\"nonce\":\"HE98THsb3zOrABrF\",\"protocol\":\"novax-artifact-v1\",\"purpose\":\"device-key-wrap\",\"recipientId\":\"00000000-0000-4000-8000-000000000001\",\"recipientKeySHA256\":\"698bea63dc44a344663ff1429aea10842df27b6b991ef25866b2c6c02cdcc5be\",\"requestNonce\":\"0102030405060708090a0b0c0d0e0f10\",\"salt\":\"hNNGTl3gMcXSqMEbRNXY0GYaxNrPdEVUrUfiTLeat84=\",\"sessionId\":\"00000000-0000-4000-8000-000000000002\"}",
+    "hkdfInfoUTF8": "novax-artifact-v1/device-key-wrap",
+    "sharedSecretHex": "415ab9c810d8a6abb3517ad97ff2e409d32856a27bcd5d18ba9aa0dd37b6b8c4",
+    "wrappingKeyHex": "bcdaacad2674de90f775d281ccc381cdb2bd3a06058101833e85c69cefb840ac",
+    "contentKeyHex": "bc2da089a9f688ca2f724daca612fba7d7520aad2734425e0b1dc24cff444abc"
+  }
+}
