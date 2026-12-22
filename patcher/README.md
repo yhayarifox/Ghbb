@@ -20,12 +20,13 @@ exception), the same route the 3105 family takes. Container lookup tries
 CI builds it on ubuntu with clang + lld, no Xcode:
 
 ```
-sudo apt-get install -y clang lld ldid
+sudo apt-get install -y clang lld
 ./patcher/build.sh                       # -> patcher/build/BlackSword.ipa
 PAYLOAD=path/to/patch.bytes ./patcher/build.sh
 ```
 
-`build.sh` downloads `theos/sdks` `iPhoneOS16.5.sdk` on first run, cross-compiles
+`ldid` is optional (not packaged for Ubuntu); TrollStore fake-signs the IPA on
+install, so CI ships it unsigned. `build.sh` downloads `theos/sdks` `iPhoneOS16.5.sdk` on first run, cross-compiles
 `main.m` for `arm64-apple-ios15.0`, embeds the payload, signs with `ldid -S`
 when available and zips `Payload/` into an IPA.
 
