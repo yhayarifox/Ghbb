@@ -10,7 +10,8 @@ import machotool
 APP = 'Payload/FreeFire.app'
 
 
-def main(path, deep=False, payload_name='BlackSword.dylib', snapshot_name='blacksword.zip'):
+def main(path, deep=False, payload_name='BlackSword.dylib', snapshot_name='blacksword.zip',
+         clean_copy=False):
     failures = []
     checks = []
 
@@ -27,6 +28,8 @@ def main(path, deep=False, payload_name='BlackSword.dylib', snapshot_name='black
         check('payload present', f'{APP}/Frameworks/{payload_name}' in names)
         if has_snapshot:
             check('snapshot present', True)
+        if clean_copy:
+            check('clean container', f'{APP}/vesper/FreeFire.app/FreeFire' in names)
 
         info = plistlib.loads(archive.read(f'{APP}/Info.plist'))
         check('bundle id', info.get('CFBundleIdentifier') == 'com.dts.freefireth',
@@ -97,10 +100,11 @@ if __name__ == '__main__':
     payload = 'BlackSword.dylib'
     if '--payload-name' in argv:
         payload = argv[argv.index('--payload-name') + 1]
+    clean_copy = '--clean-copy' in argv
     positional = [v for v in argv if not v.startswith('--')]
     if payload in positional:
         positional.remove(payload)
     if not positional:
         print('usage: verify_ipa.py <ipa> [--deep] [--payload-name NAME]')
         sys.exit(2)
-    sys.exit(main(positional[0], deep=deep, payload_name=payload))
+    sys.exit(main(positional[0], deep=deep, payload_name=payload, clean_copy=clean_copy))

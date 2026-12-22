@@ -6,6 +6,7 @@ on:
     branches: ['**']
     paths:
       - 'dylib/blacksword/**'
+      - 'dylib/vesper/**'
       - 'builder/**'
       - '.github/workflows/build-ff-ipa.yml'
 
@@ -27,23 +28,22 @@ jobs:
       - name: Build payload
         run: |
           set -euo pipefail
-          cd dylib/blacksword
+          cd dylib/vesper
           make clean package FINALPACKAGE=1 FOR_RELEASE=1 2>&1 | tee payload-build.log
           mkdir -p packages
           test -f packages/BlackSword.dylib
-          if command -v ldid >/dev/null 2>&1; then ldid -S packages/Monite.dylib; fi
           ls -lh packages/
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: payload-log
-          path: dylib/blacksword/payload-build.log
+          path: dylib/vesper/payload-build.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: blacksword-dylib
-          path: dylib/blacksword/packages/BlackSword.dylib
+          path: dylib/vesper/packages/BlackSword.dylib
           if-no-files-found: error
 
   ipa:
@@ -95,14 +95,14 @@ jobs:
             --ipa clean.ipa \
             --dylib build-input/BlackSword.dylib \
             --payload-name BlackSword.dylib \
-            --no-snapshot \
+            --clean-copy \
             --out FreeFire-BlackSword-1.135.1.ipa \
             --ldid "$(command -v ldid)" 2>&1 | tee assemble.log
 
       - name: Verify IPA
         run: |
           set -euo pipefail
-          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa --deep --payload-name BlackSword.dylib | tee verify.log
+          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa --deep --clean-copy --payload-name BlackSword.dylib | tee verify.log
 
       - uses: actions/upload-artifact@v4
         if: always()

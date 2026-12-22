@@ -125,6 +125,9 @@ def augment_entitlements(xml):
 def sign_tree(app_dir, ldid, launcher_entitlements):
     signed = 0
     for root, dirs, files in os.walk(app_dir):
+        if '/vesper/' in root or root.endswith('/vesper'):
+            dirs[:] = []
+            continue
         for name in files:
             path = os.path.join(root, name)
             if os.path.islink(path) or not is_macho(path):
@@ -167,6 +170,8 @@ def main():
     parser.add_argument('--snapshot-name', default='blacksword.zip')
     parser.add_argument('--no-snapshot', action='store_true',
                         help='skip the pristine-bundle snapshot (no path redirect)')
+    parser.add_argument('--clean-copy', action='store_true',
+                        help='ship a pristine bundle copy at <bundle>/vesper/FreeFire.app')
     parser.add_argument('--skip-sign', action='store_true')
     parser.add_argument('--keep-work', action='store_true')
     args = parser.parse_args()
@@ -195,6 +200,13 @@ def main():
     else:
         print('[build] snapshot skipped (--no-snapshot)')
 
+    if args.clean_copy:
+        clean_root = os.path.join(app_dir, 'vesper', 'FreeFire.app')
+        os.makedirs(os.path.dirname(clean_root), exist_ok=True)
+        shutil.copytree(app_dir, clean_root, symlinks=True,
+                        ignore=shutil.ignore_patterns('vesper'))
+        print('[build] clean copy -> vesper/FreeFire.app')
+
     frameworks = os.path.join(app_dir, 'Frameworks')
     os.makedirs(frameworks, exist_ok=True)
     shutil.copy2(args.dylib, os.path.join(frameworks, args.payload_name))
@@ -206,6 +218,9 @@ def main():
     print(f'[build] launcher patched: {injected}')
 
     for root, dirs, _ in os.walk(app_dir):
+        if '/vesper/' in root or root.endswith('/vesper'):
+            dirs[:] = []
+            continue
         for name in list(dirs):
             if name == '_CodeSignature':
                 shutil.rmtree(os.path.join(root, name), ignore_errors=True)
