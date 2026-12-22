@@ -198,3 +198,65 @@ Status: OPEN. Next data point needed: eject → relaunch → enter a match with 
 game unmodified. If that also crashes, the binary/install is broken (TrollStore
 decrypted dump) and the injection is innocent; if it is clean, re-inject with
 1.1.0 and compare.
+
+---
+
+## BUG-009 — snapshot zip swallowed itself (build hang)
+
+Manifest: first `builder/make_ipa.py` run grew its work dir past 2 GB and never
+finished; the log stopped before "snapshot … entries".
+
+Root cause: `snapshot()` walked `Payload/FreeFire.app` while writing
+`Payload/FreeFire.app/blacksword.zip` into that same tree, so the archive kept
+consuming its own growing output.
+
+Fix: write the snapshot to a staging path outside the bundle and move it in
+after the walk completes.
+
+Lesson: any archive of a directory must be staged outside that directory.
+
+Status: FIXED (build completed: 3628 entries, 516 MB).
+
+---
+
+## BUG-010 — `bool symlink` shadowed `symlink(2)`
+
+Manifest: `Bypass/BSZip.c:141: error: called object type 'bool' is not a
+function or function pointer`.
+
+Root cause: the local `bool symlink` in `bs_unzip` shadowed the POSIX
+`symlink()` declaration; the later `symlink(target, path)` call resolved to the
+local bool.
+
+Fix: renamed the flag to `is_symlink`.
+
+Lesson: never name locals after libc functions (`symlink`, `link`, `open`,
+`stat`, `time`, `index`, `remove`).
+
+Status: FIXED.
+
+---
+
+## BUG-011 — `IMP` assigned to typed function pointers
+
+Manifest: eight errors in `Bypass/BSHooks.mm` (`incompatible function pointer
+types assigning to 'BOOL (*)(id, SEL, NSString *)' … from 'IMP'`).
+
+Root cause: `method_setImplementation` returns `IMP` (`void (*)(void)`), which
+does not implicitly convert to a typed hook pointer under ARC.
+
+Fix: explicit cast at each assignment.
+
+Status: FIXED.
+
+---
+
+## BUG-012 — duplicate dylib workflow built the payload twice
+
+Manifest: a push touching `dylib/monite/**` started two workflows, both
+compiling the payload; the older `build-dylib.yml` also failed on the same
+sources and produced a misleading red run.
+
+Fix: `build-dylib.yml` removed; `build-ff-ipa.yml` owns payload + IPA.
+
+Status: FIXED.

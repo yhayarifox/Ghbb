@@ -1,72 +1,68 @@
-# BlackSword Injector
+# BlackSword — Free Fire IPA
 
-A single-button injector that puts the **Monite** menu dylib into
-**Free Fire** (`com.dts.freefireth`), plus the dylib itself.
+**One file, no key, no server.** A signed Free Fire **1.135.1** IPA with the
+BlackSword payload already inside: menu, ESP, aimbot, silent aim, plus the
+anti-detection layer that keeps the patched bundle looking untouched.
 
 ```
-injector/     TrollFools-engine Swift app: one Enable/Disable button per game
-dylib/monite/ the payload (ESP, aim, silent aim) — FFTH 1.135.1 (OB56) offsets
-tools/        offset migration (OB55 -> OB56) and dump tooling
-legacy-app/   kernel-r/w external app, kept for research, manual build only
-docs/         plan, injection notes, bug journal
+builder/            clean IPA  ->  product IPA  (snapshot, inject, sign, verify)
+dylib/monite/       the payload — one dylib, one feature set, FFTH 1.135.1 (OB56)
+dylib/monite/Bypass anti-detection: pristine-snapshot redirect + anti-debug
+injector/           legacy TrollFools injector (manual dispatch only)
+legacy-app/         kernel-r/w external app, research only
+docs/               PRODUCT.md (architecture), BUGJOURNAL.md, INJECTION.md
 ```
 
-## How injection works
+## Install
 
-`injector/` is a rebranded fork of `okphong582-png/33e` → `apps/trollfools-mizze`
-(commit `a6eac52`), itself a fork of Lessica/TrollFools. Pressing **Enable**:
+1. Download `FreeFire-BlackSword-<version>.ipa` from Releases.
+2. Install with **TrollStore** (or ESign) on iOS 15.0 – 18.7.1 / 26.0 – 26.0.1.
+3. Launch the game. The first launch extracts the clean snapshot in the
+   background (~10–30 s, once); the menu opens with the game.
+4. If Free Fire is already installed, remove it first — the bundle id is the
+   same (`com.dts.freefireth`) and iOS will not install over an App Store copy.
 
-1. resolves Free Fire via `LSApplicationProxy` (any other bundle is refused);
-2. checks the bundled `BlackSwordPayload.zip` against the SHA-256 pinned in
-   `Info.plist`;
-3. unpacks `Monite.dylib` into `FreeFire.app/Frameworks/`, adds the load
-   command with the bundled `insert_dylib`/`optool`, and re-signs with `ldid`;
-4. **Disable** ejects only the plugins TrollFools recognises, never the game's
-   own frameworks.
+## What is inside
 
-The game must be installed by **TrollStore**: its bundle has to be writable and
-its signature accepted from the trust cache. App Store installs are read-only,
-so this path covers **iOS 14 – 17.x**.
+| layer | what it does |
+|---|---|
+| payload | Monite menu (liquid-glass UI, sidebar tabs, accent colours, EN/RU/ID/PT), ESP, aimbot, silent aim, FOV, filters |
+| snapshot | the untouched `FreeFire.app` zipped into the bundle; at runtime every game file read is answered from that copy |
+| hooks | `open/stat/fopen/opendir/access/readlink/getxattr` + `NSFileManager/NSData/NSString/NSBundle` |
+| anti-debug | `PT_DENY_ATTACH` neutralised, `P_TRACED` stripped, `DYLD_*` hidden, `MNT_ROOTFS` forced, `fork` refused, `utun*` renamed, own images/classes hidden, `SecCode*` pass-through, DataDome no-op |
 
-## Payload
+Details: [`docs/PRODUCT.md`](docs/PRODUCT.md).
 
-`dylib/monite` is Monite FFTH 1.132.1 (source drop from `33e`) with the method
-RVAs migrated to the **OB56 / 1.135.1** dump: 48 of 49 offsets resolved
-automatically (`GetLocalPlayer` through the `GameFacade.CurrentMatch` return
-type, `Player_TakeDamage` by overload shape, one offset unused). Report:
-`dylib/monite/OFFSETS-OB55-to-OB56.md`.
+## Build it yourself
 
-## Build
-
-Payload (Linux/macOS, Theos):
-
-```sh
+```bash
+# payload (needs Theos + iOS SDK)
 cd dylib/monite && make clean package FINALPACKAGE=1 FOR_RELEASE=1
+
+# product IPA (needs python3 + ldid)
+cd ../.. && python3 builder/make_ipa.py \
+    --ipa Free.Fire_1.135.1.ipa \
+    --dylib dylib/monite/packages/Monite.dylib \
+    --out FreeFire-BlackSword-1.135.1.ipa \
+    --ldid "$(command -v ldid)"
+
+python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa
 ```
 
-Injector (macOS, Xcode, ldid):
+CI does the same on every push (`.github/workflows/build-ff-ipa.yml`) and
+uploads the IPA as an artifact.
 
-```sh
-bash injector/devkit/build-injector.sh dylib/monite/packages/Monite.dylib
-# -> injector/build/BlackSword-Injector.tipa
-```
+## Signing
 
-CI: `.github/workflows/build-injector.yml` builds the dylib on Ubuntu, then the
-`.tipa` on macOS and uploads both artifacts. `.github/workflows/build-dylib.yml`
-builds the dylib alone.
+The builder strips the stale `LC_CODE_SIGNATURE`, injects
+`LC_LOAD_DYLIB @rpath/Monite.dylib`, re-signs **every** Mach-O in the bundle
+with the game's own entitlements plus `get-task-allow`,
+`dynamic-codesigning` and `com.apple.private.cs.debugger`, then verifies the
+CodeDirectory page hashes. A mismatched page is the `cs_invalid_page` SIGBUS
+that killed the earlier TrollFools builds (BUG-008); the build now fails
+instead of shipping that.
 
-## iOS 18 / 26
+## Legacy
 
-TrollStore does not exist there, so on-disk injection is impossible. The
-kernel-r/w route in `legacy-app/` was the attempt at covering 15.0–26.0.1; its
-last device run panicked the phone (BUG-005 in `docs/BUGJOURNAL.md`), so it is
-no longer built or shipped. Covering 18.x/26.x needs a runtime loader
-(`dlopen` in the target) with a device-verified code-signing relaxation — see
-`docs/PLAN.md`.
-
-## Docs
-
-- `docs/PLAN.md` — phased plan and open questions
-- `docs/INJECTION.md` — injection mechanics and the legacy kernel path
-- `docs/BUGJOURNAL.md` — every failure, with evidence and status
-- `injector/README.md` — the injector app in detail
+`injector/` (TrollFools fork) and `legacy-app/` (kernel-r/w external) are kept
+for research and are no longer part of the product.
