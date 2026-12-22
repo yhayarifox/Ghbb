@@ -52,6 +52,8 @@ static int bs_rebind_image(const struct mach_header_64 *header, intptr_t slide,
                 void **slots = (void **)(sect->addr + slide);
                 const uint32_t *indices = (const uint32_t *)indirect + sect->reserved1;
                 size_t slot_count = sect->size / sizeof(void *);
+                size_t available = dysymtab->nindirectsyms - sect->reserved1;
+                if (slot_count > available) slot_count = available;
 
                 if (!bs_protect(slots, sect->size, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) {
                     continue;

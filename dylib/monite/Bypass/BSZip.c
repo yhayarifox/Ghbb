@@ -114,7 +114,7 @@ bool bs_unzip(const char *zip_path, const char *dest_dir) {
             if ((size_t)(payload - map) + compressed > size) { ok = false; break; }
 
             mode_t mode = (mode_t)((external >> 16) & 0777);
-            bool symlink = ((external >> 16) & 0xF000) == 0xA000;
+            bool is_symlink = ((external >> 16) & 0xF000) == 0xA000;
 
             uint8_t *data = (uint8_t *)payload;
             uint8_t *heap = NULL;
@@ -131,7 +131,7 @@ bool bs_unzip(const char *zip_path, const char *dest_dir) {
                 break;
             }
 
-            if (symlink) {
+            if (is_symlink) {
                 char target[2048];
                 size_t copy = uncompressed < sizeof(target) - 1 ? uncompressed : sizeof(target) - 1;
                 memcpy(target, data, copy);
