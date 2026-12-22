@@ -62,6 +62,16 @@ CodeDirectory page hashes. A mismatched page is the `cs_invalid_page` SIGBUS
 that killed the earlier TrollFools builds (BUG-008); the build now fails
 instead of shipping that.
 
+## Rebuild / ship a new build
+
+```bash
+tools/release.sh 1.0.4 /path/to/clean-ff-1.135.1.ipa /path/to/ldid
+PUBLISH=1 tools/release.sh 1.0.4 /path/to/clean-ff-1.135.1.ipa /path/to/ldid
+```
+
+CI is the normal path: push and `.github/workflows/build-ff-ipa.yml` builds the
+payload and the IPA on ubuntu and uploads `freefire-blacksword-ipa`.
+
 ## Legacy
 
 `injector/` (TrollFools fork) and `legacy-app/` (kernel-r/w external) are kept
