@@ -1,41 +1,22 @@
 name: app (3105 patcher)
 
 on:
-  # macOS runners were unreliable for this tree (jobs cancelled after ~15 min
-  # with no steps recorded); build locally or dispatch by hand until fixed.
-  workflow_dispatch:
+  push:
+    paths: ['app/**', 'tools/check_app_project.py', '.github/workflows/app.yml']
   pull_request:
-    paths: ['app/**', '.github/workflows/app.yml']
+  workflow_dispatch:
 
 jobs:
-  build:
-    name: build unsigned IPA
-    runs-on: macos-15
-    timeout-minutes: 60
+  validate:
+    name: validate project (no macOS runner needed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Show toolchain
-        run: xcodebuild -version
-      - name: Build
-        run: |
-          set -o pipefail
-          xcodebuild -project app/ThreeOneOSFive.xcodeproj \
-            -scheme 3105 \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build | tail -40
-      - name: Package IPA
-        run: |
-          set -euo pipefail
-          APP=$(find build/Build/Products -maxdepth 2 -name '*.app' | head -1)
-          test -n "$APP"
-          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
-          (cd Payload && zip -qry ../3105-unsigned.ipa .)
-          ls -lh 3105-unsigned.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-python@v5
         with:
-          name: 3105-unsigned-ipa
-          path: 3105-unsigned.ipa
+          python-version: '3.11'
+      - name: Project structure, scheme, deployment floor, plist
+        run: python3 tools/check_app_project.py
+      - name: Shell scripts parse
+        run: for f in app/build.sh dump/fetch_dump.sh; do bash -n "$f"; done
