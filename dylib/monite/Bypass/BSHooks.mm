@@ -246,21 +246,24 @@ int bs_install_file_hooks(void) {
     int patched = bs_rebind_symbols(bindings, (int)(sizeof(bindings) / sizeof(bindings[0])));
 
     Class manager = [NSFileManager class];
-    orig_fileExistsPath = replace_imp(manager, @selector(fileExistsAtPath:), (IMP)hook_fileExistsPath);
-    orig_fileExistsPathDir = replace_imp(manager, @selector(fileExistsAtPath:isDirectory:),
-                                         (IMP)hook_fileExistsPathDir);
-    orig_attributes = replace_imp(manager, @selector(attributesOfItemAtPath:error:), (IMP)hook_attributes);
-    orig_contentsOfDirectory = replace_imp(manager, @selector(contentsOfDirectoryAtPath:error:),
-                                           (IMP)hook_contentsOfDirectory);
-    orig_dataWithContents = replace_class_imp([NSData class], @selector(dataWithContentsOfFile:),
-                                              (IMP)hook_dataWithContents);
-    orig_dataWithContentsOpts = replace_class_imp([NSData class],
-                                                  @selector(dataWithContentsOfFile:options:error:),
-                                                  (IMP)hook_dataWithContentsOpts);
-    orig_stringWithContents = replace_class_imp([NSString class],
-                                                @selector(stringWithContentsOfFile:encoding:error:),
-                                                (IMP)hook_stringWithContents);
-    orig_bundlePathForResource = replace_imp([NSBundle class], @selector(pathForResource:ofType:),
-                                             (IMP)hook_bundlePathForResource);
+    orig_fileExistsPath = (BOOL (*)(id, SEL, NSString *))
+        replace_imp(manager, @selector(fileExistsAtPath:), (IMP)hook_fileExistsPath);
+    orig_fileExistsPathDir = (BOOL (*)(id, SEL, NSString *, BOOL *))
+        replace_imp(manager, @selector(fileExistsAtPath:isDirectory:), (IMP)hook_fileExistsPathDir);
+    orig_attributes = (NSDictionary *(*)(id, SEL, NSString *, NSError **))
+        replace_imp(manager, @selector(attributesOfItemAtPath:error:), (IMP)hook_attributes);
+    orig_contentsOfDirectory = (NSArray *(*)(id, SEL, NSString *, NSError **))
+        replace_imp(manager, @selector(contentsOfDirectoryAtPath:error:), (IMP)hook_contentsOfDirectory);
+    orig_dataWithContents = (NSData *(*)(id, SEL, NSString *))
+        replace_class_imp([NSData class], @selector(dataWithContentsOfFile:), (IMP)hook_dataWithContents);
+    orig_dataWithContentsOpts = (NSData *(*)(id, SEL, NSString *, NSDataReadingOptions, NSError **))
+        replace_class_imp([NSData class], @selector(dataWithContentsOfFile:options:error:),
+                          (IMP)hook_dataWithContentsOpts);
+    orig_stringWithContents = (NSString *(*)(id, SEL, NSString *, NSStringEncoding, NSError **))
+        replace_class_imp([NSString class], @selector(stringWithContentsOfFile:encoding:error:),
+                          (IMP)hook_stringWithContents);
+    orig_bundlePathForResource = (NSString *(*)(id, SEL, NSString *, NSString *))
+        replace_imp([NSBundle class], @selector(pathForResource:ofType:),
+                    (IMP)hook_bundlePathForResource);
     return patched;
 }

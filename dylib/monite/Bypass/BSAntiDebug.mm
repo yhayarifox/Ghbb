@@ -95,8 +95,6 @@ static int hook_class_list(Class *buffer, int count) {
     for (int index = 0; index < total; index++) {
         Class candidate = buffer[index];
         if (!candidate) continue;
-        const char *image = orig_image_name ? orig_image_name(0) : NULL;
-        (void)image;
         const char *name = class_getName(candidate);
         if (name && (strncmp(name, "Monite", 6) == 0 || strncmp(name, "BS", 2) == 0)) continue;
         buffer[kept++] = candidate;
