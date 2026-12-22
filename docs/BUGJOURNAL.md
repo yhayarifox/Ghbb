@@ -513,3 +513,72 @@ Fix: header declares them as instance methods; our Makefile also passes
 `-Wno-error` last (donor code is warning-heavy by design).
 
 Status: FIXED.
+
+---
+
+## BUG-024 — the menu was unreachable in the donor build (and in ours)
+
+Manifest (user): three fingers, any number of taps, no icon, no button, nothing.
+
+Evidence (`Esp/LoadView.mm` as shipped by vesper-x):
+1. `initTapGes` puts the icon in `hideRecordView`, which is the secure
+   `UITextField`'s `_UITextLayoutCanvasView` — `nil` unless that trick works, and
+   the donor never adds the field to a window nor makes it first responder.
+2. `loadView` sized the MTKView from `[UIApplication sharedApplication].windows[0]`
+   — Free Fire's `Info.plist` has `UIApplicationSceneManifest`, and at that
+   moment the array can be empty → a 0×0 MTKView (nothing draws).
+3. `menuTouchView` was built from `mainView.frame` where `mainView` may be nil
+   → zero-size touch router.
+4. `vesper_handleTripleTap:` exists but is **never** added to any recogniser.
+
+Fix (product-1.2.0):
+- `BSOverlayWindow` (private `_isSystemWindow`, `_isSecure`,
+  `_isWindowServerHostingManaged=NO`) at level `10000010`, attached to the
+  foreground-active `UIWindowScene`, retried every 0.5 s until a scene exists.
+- Root view is `BSPassthroughView` (`hitTest` returns nil for itself), so the
+  game keeps every touch except the icon.
+- The icon is a real 50×50 button in that window; the ImGui view sits behind it
+  and only accepts touches while the menu is open.
+- `-[UIWindow sendEvent:]` is swizzled: three touches down and up within 0.6 s
+  toggle the menu anywhere on screen, without stealing normal touches.
+
+Status: FIXED-UNVERIFIED (needs a device run).
+
+Lesson: a cheat menu must be hosted by a window the scene graph actually owns.
+`windows[0]`, `keyWindow` and the canvas trick are all unreliable on
+scene-based Unity apps.
+
+---
+
+## NOTE — OB56 install-source map (static analysis of `global-metadata.dat`)
+
+The bundle has no `_MASReceipt`, no `SC_Info`, and both the launcher and
+UnityFramework have `LC_ENCRYPTION_INFO_64 cryptid = 0` — an App Store install
+has `cryptid = 1` plus both directories. Everything below is what the client
+itself can see:
+
+| Signal | Where (il2cpp names) |
+|---|---|
+| own-file hash scan | `MultiTreadHashCheck`, `CheckFileNeedHashCheckForNewDownload`, `m_NeedHashCheckFiles`, `OnHashCheckFinished`, `EnableRepairHashCheck`, `ProjectDataMD5`, `RuntimeDataMD5`, `ClientRuntimeDataMD5` |
+| hash-scan report codes | `HackerPoolCdt_MD5_COUNT`, `HackerPoolCdt_MD5_COUNT_AND_VALUE`, `HackerPoolCdt_MD5_SCAN_COUNT`, `HackerPoolCdt_MD5_FILE_EXCEPTION` |
+| self report | `COW|Report_SelfDetection`, `EnableHackCheck`, `CheckHackBehavior`, `ProcessffantihackOpen`, `RUDP_SEND_FFANTIHACKINFO(EXT)` |
+| root/jailbreak | `GCommon.Checker|RootDetect` (`Assets/Scripts/GCommon/Misc/RootDetect.cs`) |
+| signature | `IsSignATureFuncOpen`, `NeedSignatureInfo`, `signature_md5`, `InfoType_SIGNATURE`, `ReportType_ILLEGAL_SIGNATURE`, `MainReason_ILLEGAL_SIGNATURE` |
+| device attestation | `Proto_CLIENT_VERIFY_APP_ATTEST`, `GinClientVerifyAppAttestReq/Ntf` (DCAppAttestService — server side, cannot be faked locally) |
+| emulator | `IsEmulator`, `Proto_EMULATORCHECK_NTF`, `EMULATORCHECK` |
+| protected ints | `TssSdt*` slots (see the NEVER-WRITE map) |
+
+Consequences for the product:
+1. The file-hash scan is answered by the clean container: every
+   `open/openat/fopen/stat/lstat/access/opendir` on a bundle path, plus
+   `NSData`/`NSFileManager`, is redirected to `vesper/FreeFire.app`, and the
+   in-memory UnityFramework MD5/SHA-256 are spoofed to the clean values.
+2. `SecCodeCheckValidity`/`SecStaticCodeCheckValidity` return 0.
+3. `_MASReceipt/receipt` and `SC_Info/<exe>.sinf` are now shipped in both
+   bundles.
+4. `cryptid = 0` cannot be masked safely: flipping it to 1 makes dyld ask for
+   FairPlay decryption of a file that has no valid `sinf` → the app dies before
+   `main`. Accept it, and rely on 1–3.
+5. App Attest (`GinClientVerifyAppAttestReq`) is verified by the server against
+   Apple. Nothing on-device can forge it. That is the path that ends in a ban,
+   and it is why a flagged account stays flagged.
