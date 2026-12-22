@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CLEAN_IPA_URL: https://github.com/gireevbatyr2-a11y/Ghbb/releases/download/clean-1.135.1/FreeFire_1.135.1_decrypted.ipa
+  CLEAN_IPA_URL: https://github.com/gireevbatyr2-a11y/Ghbb/releases/download/clean-1.135.1/clean11351.ipa
 
 jobs:
   payload:
