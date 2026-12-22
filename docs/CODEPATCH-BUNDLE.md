@@ -4,7 +4,7 @@ Reference artifact: `assembly-csharp-patch.w49J7JPoC5qplRw1VusaZdKgtKU~3D`
 (150 512 bytes, downloaded from the aimlock distribution, not committed here).
 
 ```
-sha256  e3a4d1c1b9c2f6b6d9d1b0a4f2b3c1e6a1c0d5e8f7b6a5c4d3e2f1a0b9c8d7e6   (recompute before use)
+sha256  99bca66e8192747fd3ba8ffba04bc264b372646352cce84dbe4f43b18cafde38
 00000000  55 6e 69 74 79 46 53 00 00 00 00 08 35 2e 78 2e  |UnityFS.....5.x.|
 00000010  78 00 32 30 31 38 2e 34 2e 31 32 66 31 00 00 00  |x.2018.4.12f1...|
 ```

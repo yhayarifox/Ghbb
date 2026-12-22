@@ -63,12 +63,13 @@ Consequence: an unsigned patch is only accepted while `TestCodePatch` is on. The
 patcher app must therefore write **both** files into Free Fire's container:
 
 ```
-<FF container>/Documents/localConfig.json                     {"testCodePatch":true}
+<FF container>/Documents/localconfig.json                     {"testCodePatch":true,"resetGuest":true}
 <FF container>/Documents/Assembly-CSharp-patch.bytes          the patch
 ```
 
-(`Application.persistentDataPath` is `Documents`.) The plaintext form of
-`localConfig.json` is assumed here; `LocalConfigCrypto` may require the same
+(`Application.persistentDataPath` is `Documents`; see `docs/PATCH-DELIVERY.md`
+for the recovered, working layout.) The plaintext form of `localconfig.json` is
+confirmed by a working injector; `LocalConfigCrypto` may require the same
 JSON encrypted — verify on device before shipping.
 
 The patch that ships today (aimlock distribution) is **not** a raw `.bytes`: it
