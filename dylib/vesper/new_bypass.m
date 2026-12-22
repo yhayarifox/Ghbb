@@ -495,6 +495,19 @@ static const char **stub_objc_copyImageNames(uint32_t *outCount) {
 // ---------- install / re-install ----------
 static pthread_mutex_t g_install_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// Signature validation: repacked apps fail every SecCode check, and that is
+// one of the cheapest "not from the App Store" signals a client can read.
+static OSStatus (*orig_SecCodeCheckValidity)(void *, uint32_t, void *) = NULL;
+static OSStatus stub_SecCodeCheckValidity(void *code, uint32_t flags, void *req) {
+    (void)code; (void)flags; (void)req;
+    return 0;
+}
+static OSStatus (*orig_SecStaticCodeCheckValidity)(void *, uint32_t, void *) = NULL;
+static OSStatus stub_SecStaticCodeCheckValidity(void *code, uint32_t flags, void *req) {
+    (void)code; (void)flags; (void)req;
+    return 0;
+}
+
 static void install_rebinds(void) {
     struct rebinding rebinds[] = {
         { "stat",        (void *)stub_stat,        (void **)&orig_stat },
@@ -550,6 +563,8 @@ static void install_rebinds(void) {
         { "mach_vm_read_overwrite", (void *)stub_mach_vm_read_overwrite, (void **)&orig_mach_vm_read_overwrite },
         { "vm_read",     (void *)stub_vm_read,     (void **)&orig_vm_read },
         { "objc_copyImageNames", (void *)stub_objc_copyImageNames, (void **)&orig_objc_copyImageNames },
+        { "SecCodeCheckValidity", (void *)stub_SecCodeCheckValidity, (void **)&orig_SecCodeCheckValidity },
+        { "SecStaticCodeCheckValidity", (void *)stub_SecStaticCodeCheckValidity, (void **)&orig_SecStaticCodeCheckValidity },
     };
     pthread_mutex_lock(&g_install_lock);
     // Resolve the real functions from libsystem first so a stub can never

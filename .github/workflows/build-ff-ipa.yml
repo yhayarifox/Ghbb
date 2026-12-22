@@ -96,6 +96,7 @@ jobs:
             --dylib build-input/BlackSword.dylib \
             --payload-name BlackSword.dylib \
             --clean-copy \
+            --store-camouflage \
             --out FreeFire-BlackSword-1.135.1.ipa \
             --ldid "$(command -v ldid)" 2>&1 | tee assemble.log
 

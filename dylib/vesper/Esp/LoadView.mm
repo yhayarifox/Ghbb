@@ -1,18 +1,13 @@
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import "new_bypass.h"
 #include "Includes.h"
 #import "menuIcon.h"
 
-// ????????? 3-tap menu toggle ?????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????
 static BOOL g_menuVisible = NO;
-static void vesper_toggle_menu(void) {
-    g_menuVisible = !g_menuVisible;
-    [ImGuiDrawView showChange:g_menuVisible];
-    NSLog(@"[vesper] menu toggled -> %d", g_menuVisible);
-}
-#include "Esp/Obfuscate.h"
 
-#define timer(sec) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, sec * NSEC_PER_SEC), dispatch_get_main_queue(), ^
+static void bs_set_menu(BOOL open);
+static void vesper_toggle_menu(void) { bs_set_menu(!g_menuVisible); }
 
 @interface MenuLoad()
 @property (nonatomic, strong) ImGuiDrawView *vna;
@@ -28,6 +23,100 @@ MenuInteraction* menuTouchView;
 UITextField* hideRecordTextfield;
 UIView* hideRecordView;
 
+#pragma mark - overlay window
+
+// Free Fire is scene based; windows[0] / keyWindow are not reliable there.
+@interface BSOverlayWindow : UIWindow @end
+@implementation BSOverlayWindow
+- (BOOL)_isSystemWindow { return YES; }
+- (BOOL)_isWindowServerHostingManaged { return NO; }
+- (BOOL)_shouldCreateContextAsSecure { return YES; }
+- (BOOL)_isSecure { return YES; }
+@end
+
+@interface BSPassthroughView : UIView @end
+@implementation BSPassthroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == self ? nil : hit;
+}
+@end
+
+static BSOverlayWindow *g_overlay = nil;
+
+static UIWindowScene *bs_active_scene(void) {
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        if (ws.activationState == UISceneActivationStateForegroundActive) return ws;
+    }
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if ([scene isKindOfClass:[UIWindowScene class]]) return (UIWindowScene *)scene;
+    }
+    return nil;
+}
+
+static UIView *bs_overlay_host(void) {
+    if (g_overlay) return g_overlay.rootViewController.view;
+
+    UIWindowScene *scene = bs_active_scene();
+    if (!scene) return nil;
+
+    g_overlay = [[BSOverlayWindow alloc] initWithWindowScene:scene];
+    g_overlay.frame = scene.coordinateSpace.bounds;
+    g_overlay.windowLevel = 10000010;
+    g_overlay.backgroundColor = [UIColor clearColor];
+    g_overlay.opaque = NO;
+
+    UIViewController *root = [[UIViewController alloc] init];
+    root.view = [[BSPassthroughView alloc] initWithFrame:g_overlay.bounds];
+    root.view.backgroundColor = [UIColor clearColor];
+    root.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    g_overlay.rootViewController = root;
+    g_overlay.hidden = NO;
+
+    NSLog(@"[bs] overlay window %@ level=%.0f", g_overlay, g_overlay.windowLevel);
+    return root.view;
+}
+
+#pragma mark - three finger tap on the game window
+
+static void (*orig_sendEvent)(id, SEL, UIEvent *) = NULL;
+static CFTimeInterval g_three_start = 0;
+static NSInteger g_three_touches = 0;
+
+static void bs_send_event(id self, SEL _cmd, UIEvent *event) {
+    if (event.type == UIEventTypeTouches) {
+        NSInteger began = 0, ended = 0;
+        for (UITouch *touch in [event allTouches]) {
+            if (touch.phase == UITouchPhaseBegan) began++;
+            else if (touch.phase == UITouchPhaseEnded) ended++;
+        }
+        if (began >= 3) {
+            g_three_start = CACurrentMediaTime();
+            g_three_touches = (NSInteger)[event allTouches].count;
+        } else if (ended && g_three_start > 0 && g_three_touches >= 3 &&
+                   CACurrentMediaTime() - g_three_start < 0.6) {
+            g_three_start = 0;
+            g_three_touches = 0;
+            dispatch_async(dispatch_get_main_queue(), ^{ vesper_toggle_menu(); });
+        }
+    }
+    if (orig_sendEvent) orig_sendEvent(self, _cmd, event);
+}
+
+static void bs_install_three_finger_tap(void) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
+    Method m = class_getInstanceMethod([UIWindow class], @selector(sendEvent:));
+    if (!m) return;
+    orig_sendEvent = (void (*)(id, SEL, UIEvent *))method_getImplementation(m);
+    method_setImplementation(m, (IMP)bs_send_event);
+    NSLog(@"[bs] three finger tap installed");
+}
+
+#pragma mark - menu host
 
 @interface MenuInteraction()
 @end
@@ -58,12 +147,12 @@ UIView* hideRecordView;
 
 static void didFinishLaunching(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef info)
 {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @try {
             extraInfo = [MenuLoad new];
             [extraInfo initTapGes];
         } @catch (NSException *e) {
-            NSLog(@"[vesper] initTapGes exception: %@ | %@", e.name, e.reason);
+            NSLog(@"[bs] initTapGes exception: %@ | %@", e.name, e.reason);
         }
     });
 }
@@ -71,74 +160,63 @@ static void didFinishLaunching(CFNotificationCenterRef center, void *observer, C
 __attribute__((constructor)) static void initialize()
 {
     newbypass_install();
+    bs_install_three_finger_tap();
     CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), NULL, &didFinishLaunching, (CFStringRef)UIApplicationDidFinishLaunchingNotification, NULL, CFNotificationSuspensionBehaviorDrop);
 }
 
--(void)initTapGes
+- (void)initTapGes
 {
-    NSArray *__ws = [[UIApplication sharedApplication] windows]; UIView *mainView = (__ws.count && [__ws[0] rootViewController]) ? [__ws[0] rootViewController].view : nil;
-
-    hideRecordTextfield = [[UITextField alloc] init];
-    hideRecordView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height)];
-
-    [hideRecordView setBackgroundColor:[UIColor clearColor]];
-    [hideRecordView setUserInteractionEnabled:YES];
-
-    hideRecordTextfield.secureTextEntry = true;
-    [hideRecordView addSubview:hideRecordTextfield];
-
-    CALayer *layer = hideRecordTextfield.layer;
-    if ([layer.sublayers.firstObject.delegate isKindOfClass:[UIView class]]) {
-        hideRecordView = (UIView *)layer.sublayers.firstObject.delegate;
-    } else {
-        hideRecordView = nil;
+    UIView *host = bs_overlay_host();
+    if (!host) {
+        // Scene not connected yet: retry until UIKit hands us one.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            @try { [self initTapGes]; } @catch (NSException *e) { NSLog(@"[bs] retry exception: %@", e.reason); }
+        });
+        return;
     }
-
-    { UIWindow *kw = [UIApplication sharedApplication].keyWindow; if (kw && hideRecordView) [kw addSubview:hideRecordView]; else NSLog(@"[vesper] skip keyWindow addSubview (kw=%@ hr=%@)", kw, hideRecordView); }
 
     if (!_vna) {
-        ImGuiDrawView *vc = [[ImGuiDrawView alloc] init];
-        _vna = vc;
+        _vna = [[ImGuiDrawView alloc] init];
     }
+    _vna.view.frame = host.bounds;
+    _vna.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _vna.view.userInteractionEnabled = g_menuVisible;
+    if (_vna.view.superview != host) [host addSubview:_vna.view];
+    [ImGuiDrawView showChange:g_menuVisible];
 
-    [ImGuiDrawView showChange:false];
-    [hideRecordView addSubview:_vna.view];
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:menuIcon options:0];
+    UIImage *menuIconImage = [UIImage imageWithData:data];
 
-    menuTouchView = [[MenuInteraction alloc] initWithFrame:mainView.frame];
-    { NSArray *ws2 = [[UIApplication sharedApplication] windows]; if (ws2.count && [ws2[0] rootViewController] && [ws2[0] rootViewController].view) [[ws2[0] rootViewController].view addSubview:menuTouchView]; else NSLog(@"[vesper] skip menuTouchView add"); }
-
-    NSData* data = [[NSData alloc] initWithBase64EncodedString:menuIcon options:0];
-    UIImage* menuIconImage = [UIImage imageWithData:data];
-
-    InvisibleMenuButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    InvisibleMenuButton = [UIButton buttonWithType:UIButtonTypeCustom];
     InvisibleMenuButton.frame = CGRectMake(10, 10, 50, 50);
     InvisibleMenuButton.backgroundColor = [UIColor clearColor];
     [InvisibleMenuButton addTarget:self action:@selector(buttonDragged:withEvent:) forControlEvents:UIControlEventTouchDragInside];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showMenu:)];
+    [InvisibleMenuButton addGestureRecognizer:tap];
+    if (InvisibleMenuButton.superview != host) [host addSubview:InvisibleMenuButton];
 
-    UITapGestureRecognizer *tapGestureRecognizer =
-        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showMenu:)];
-
-    [InvisibleMenuButton addGestureRecognizer:tapGestureRecognizer];
-    [[UIApplication sharedApplication].windows[0].rootViewController.view addSubview:InvisibleMenuButton];
-
-    VisibleMenuButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    VisibleMenuButton.frame = CGRectMake(10, 10, 50, 50);
+    VisibleMenuButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    VisibleMenuButton.frame = InvisibleMenuButton.frame;
     VisibleMenuButton.backgroundColor = [UIColor clearColor];
     VisibleMenuButton.layer.cornerRadius = VisibleMenuButton.frame.size.width * 0.5f;
+    VisibleMenuButton.layer.borderWidth = 1.0;
+    VisibleMenuButton.layer.borderColor = [[UIColor colorWithWhite:1.0 alpha:0.35] CGColor];
     [VisibleMenuButton setBackgroundImage:menuIconImage forState:UIControlStateNormal];
+    if (VisibleMenuButton.superview != host) [host addSubview:VisibleMenuButton];
 
-    [hideRecordView addSubview:VisibleMenuButton];
+    NSLog(@"[bs] menu host ready host=%@ icon=%@", host, VisibleMenuButton);
 }
 
 -(void)showMenu:(UITapGestureRecognizer *)tapGestureRecognizer {
-    if(tapGestureRecognizer.state == UIGestureRecognizerStateEnded) {
-        [ImGuiDrawView showChange:![ImGuiDrawView isMenuShowing]];
+    if (tapGestureRecognizer.state == UIGestureRecognizerStateEnded) {
+        vesper_toggle_menu();
     }
 }
 
 - (void)buttonDragged:(UIButton *)button withEvent:(UIEvent *)event
 {
     UITouch *touch = [[event touchesForView:button] anyObject];
+    if (!touch) return;
 
     CGPoint previousLocation = [touch previousLocationInView:button];
     CGPoint location = [touch locationInView:button];
@@ -152,7 +230,6 @@ __attribute__((constructor)) static void initialize()
     VisibleMenuButton.frame = button.frame;
 }
 
-
 - (void)vesper_handleTripleTap:(UITapGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateEnded) {
         vesper_toggle_menu();
@@ -160,3 +237,9 @@ __attribute__((constructor)) static void initialize()
 }
 @end
 
+static void bs_set_menu(BOOL open) {
+    g_menuVisible = open;
+    [ImGuiDrawView showChange:open];
+    [[extraInfo GetImGuiView].view setUserInteractionEnabled:open];
+    NSLog(@"[bs] menu -> %d", open);
+}

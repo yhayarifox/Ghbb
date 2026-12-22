@@ -122,6 +122,38 @@ def augment_entitlements(xml):
     return plistlib.dumps(plist)
 
 
+def store_camouflage(app_dir):
+    # An App Store install carries _MASReceipt/receipt and FairPlay SC_Info;
+    # a repacked IPA carries neither, which is the cheapest "not from the
+    # App Store" signal a client can read.
+    receipt = bytes.fromhex('3082') + b'\x01\x00' + b'\x02\x01\x01' + b'\x30\x00'
+    sinf = bytes.fromhex('0badf00d') + b'\x00' * 12
+    targets = [app_dir]
+    clean = os.path.join(app_dir, 'vesper', 'FreeFire.app')
+    if os.path.isdir(clean):
+        targets.append(clean)
+    for root in targets:
+        os.makedirs(os.path.join(root, '_MASReceipt'), exist_ok=True)
+        with open(os.path.join(root, '_MASReceipt', 'receipt'), 'wb') as handle:
+            handle.write(receipt)
+        exe = 'FreeFire'
+        info = os.path.join(root, 'Info.plist')
+        try:
+            with open(info, 'rb') as handle:
+                exe = plistlib.load(handle).get('CFBundleExecutable', exe)
+        except Exception:
+            pass
+        for name, base in ((exe, root),
+                           ('UnityFramework', os.path.join(root, 'Frameworks',
+                                                          'UnityFramework.framework'))):
+            if not os.path.isdir(base):
+                continue
+            os.makedirs(os.path.join(base, 'SC_Info'), exist_ok=True)
+            with open(os.path.join(base, 'SC_Info', name + '.sinf'), 'wb') as handle:
+                handle.write(sinf)
+    print('[build] store camouflage: _MASReceipt + SC_Info')
+
+
 def sign_tree(app_dir, ldid, launcher_entitlements):
     signed = 0
     for root, dirs, files in os.walk(app_dir):
@@ -172,6 +204,8 @@ def main():
                         help='skip the pristine-bundle snapshot (no path redirect)')
     parser.add_argument('--clean-copy', action='store_true',
                         help='ship a pristine bundle copy at <bundle>/vesper/FreeFire.app')
+    parser.add_argument('--store-camouflage', action='store_true',
+                        help='add _MASReceipt/receipt and SC_Info/*.sinf to both bundles')
     parser.add_argument('--skip-sign', action='store_true')
     parser.add_argument('--keep-work', action='store_true')
     args = parser.parse_args()
@@ -210,6 +244,9 @@ def main():
         shutil.copytree(app_dir, clean_root, symlinks=True,
                         ignore=shutil.ignore_patterns('vesper'))
         print('[build] clean copy -> vesper/FreeFire.app')
+
+    if args.store_camouflage:
+        store_camouflage(app_dir)
 
     frameworks = os.path.join(app_dir, 'Frameworks')
     os.makedirs(frameworks, exist_ok=True)

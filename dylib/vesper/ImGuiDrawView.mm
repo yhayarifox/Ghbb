@@ -1105,8 +1105,9 @@ style.ItemSpacing = ImVec2(6.0f, 2.0f);
 
 - (void)loadView
 {
-    CGFloat w = [UIApplication sharedApplication].windows[0].rootViewController.view.frame.size.width;
-    CGFloat h = [UIApplication sharedApplication].windows[0].rootViewController.view.frame.size.height;
+    CGRect screen = [UIScreen mainScreen].bounds;
+    CGFloat w = screen.size.width;
+    CGFloat h = screen.size.height;
     self.view = [[MTKView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
 void* address[] = {
 (void*)getRealOffset(ENCRYPTOFFSET("0x54D3060")),
