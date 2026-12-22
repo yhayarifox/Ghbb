@@ -1,7 +1,8 @@
 THEOS ?= /opt/theos
 TARGET := iphone:clang:latest:15.0
 INSTALL_TARGET_PROCESSES = SpringBoard freefireth
-THEOS_PACKAGE_SCHEME = rootless
+# No rootless scheme: the payload is shipped inside an IPA, and the
+# /var/jb rpaths a rootless build bakes in are a needless fingerprint.
 ARCHS = arm64
 
 include $(THEOS)/makefiles/common.mk
