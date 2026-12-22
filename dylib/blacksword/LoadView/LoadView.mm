@@ -39,6 +39,21 @@ ImVec2 menuPos, menuSize;
 
 @end
 
+static UIWindow *bs_key_window(void) {
+    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    if (window) return window;
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *windowScene = (UIWindowScene *)scene;
+        if (windowScene.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *candidate in windowScene.windows) {
+            if (candidate.isKeyWindow) return candidate;
+        }
+        if (windowScene.windows.count) return windowScene.windows.firstObject;
+    }
+    return nil;
+}
+
 @implementation MenuLoad
 
 - (ImGuiDrawView*) GetImGuiView
@@ -61,7 +76,7 @@ __attribute__((constructor)) static void initialize()
 
 -(void)initTapGes
 {
-    UIView* mainView = [UIApplication sharedApplication].windows[0].rootViewController.view;
+    UIView* mainView = bs_key_window().rootViewController.view;
     hideRecordTextfield = [[UITextField alloc] init];
     hideRecordView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height)];
     [hideRecordView setBackgroundColor:[UIColor clearColor]];
@@ -75,8 +90,10 @@ __attribute__((constructor)) static void initialize()
         hideRecordView = nil;
     }
 
-    [[UIApplication sharedApplication].keyWindow addSubview:hideRecordView];
+    [bs_key_window() addSubview:hideRecordView];
     
+    if (!hideRecordView) hideRecordView = bs_key_window();
+
     if (!_vna) {
          ImGuiDrawView *vc = [[ImGuiDrawView alloc] init];
          _vna = vc;
@@ -86,7 +103,7 @@ __attribute__((constructor)) static void initialize()
     [hideRecordView addSubview:_vna.view];
 
     menuTouchView = [[MenuInteraction alloc] initWithFrame:mainView.frame];
-    [[UIApplication sharedApplication].windows[0].rootViewController.view addSubview:menuTouchView];
+    [bs_key_window().rootViewController.view addSubview:menuTouchView];
 
     NSData* data = [[NSData alloc] initWithBase64EncodedString:menuIcon options:0];
     UIImage* menuIconImage = [UIImage imageWithData:data];
@@ -97,7 +114,7 @@ __attribute__((constructor)) static void initialize()
     [InvisibleMenuButton addTarget:self action:@selector(buttonDragged:withEvent:) forControlEvents:UIControlEventTouchDragInside];
     UITapGestureRecognizer *tapGestureRecognizer = [[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(showMenu:)];
     [InvisibleMenuButton addGestureRecognizer:tapGestureRecognizer];
-    [[UIApplication sharedApplication].windows[0].rootViewController.view addSubview:InvisibleMenuButton];
+    [bs_key_window().rootViewController.view addSubview:InvisibleMenuButton];
     
     VisibleMenuButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     VisibleMenuButton.frame = CGRectMake(10, 10, 50, 50);

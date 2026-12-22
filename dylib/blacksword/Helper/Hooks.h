@@ -459,7 +459,7 @@ bool SpinBot = false;
 // namekill
 
 bool nameKill = true;
-    char customName[32] = "CHAMALY";
+    char customName[32] = "BlackSword";
 
  float PrepareZoneTarget = 24.290f;  
 
@@ -4860,7 +4860,7 @@ void RunCopyright() {
 
     // --- تشفير النص باستعمال oxorany ---
     // دابا مستحيل يبان فـ الـ Hex Editor كجملة مفهومة
-    std::string cpText = oxorany("RIOS BY CHAMALY OB66");
+    std::string cpText = oxorany("BlackSword OB56");
     // ------------------------------------
 
     float fontSize = 16.0f;
@@ -6337,7 +6337,7 @@ void draw_copyright_permanent()
     ImVec2 displaySize = ImGui::GetIO().DisplaySize;
 
     // 1. النص اللي بغيتي
-    std::string copyrightText = "RIOS BY CHAMALY OB66";
+    std::string copyrightText = "BlackSword OB56";
     float fontSize = 18.0f; // حجم معتبر ومهيب
 
     // 2. حساب الموقع (ديما الوسط)
