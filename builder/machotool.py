@@ -118,11 +118,17 @@ def _rpath_command(path):
     return blob
 
 
-def inject_dylib(path, dylib='@rpath/Monite.dylib', rpath='@executable_path/Frameworks'):
-    """Strip the existing signature and add LC_LOAD_DYLIB (+ LC_RPATH when missing)."""
+def inject_dylib(path, dylib='@rpath/Monite.dylib', rpath='@executable_path/Frameworks',
+                 strip_signature=False):
+    """Add LC_LOAD_DYLIB (+ LC_RPATH when missing).
+
+    The existing LC_CODE_SIGNATURE is kept by default: ldid replaces it in
+    place, while a truncated file trips ldid's __LINKEDIT bounds check.
+    """
     with open(path, 'rb') as handle:
         macho = MachO(handle.read())
-    macho.strip_signature()
+    if strip_signature:
+        macho.strip_signature()
     if rpath not in macho.rpaths():
         macho.add_load_command(_rpath_command(rpath))
     if dylib not in macho.dylib_names():

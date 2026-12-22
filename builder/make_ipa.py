@@ -89,6 +89,8 @@ def snapshot(app_dir, out_zip):
 
 def is_macho(path):
     try:
+        if os.path.getsize(path) < 4:
+            return False
         with open(path, 'rb') as handle:
             magic = struct.unpack('<I', handle.read(4))[0]
     except OSError:
@@ -194,7 +196,8 @@ def main():
     print(f'[build] payload -> Frameworks/{args.payload_name} '
           f'({os.path.getsize(args.dylib) / 1048576:.1f} MB)')
 
-    injected = machotool.inject_dylib(launcher, dylib=f'@rpath/{args.payload_name}')
+    injected = machotool.inject_dylib(launcher, dylib=f'@rpath/{args.payload_name}',
+                                      strip_signature=args.skip_sign)
     print(f'[build] launcher patched: {injected}')
 
     for root, dirs, _ in os.walk(app_dir):

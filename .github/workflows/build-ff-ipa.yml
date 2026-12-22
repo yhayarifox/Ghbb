@@ -49,8 +49,8 @@ jobs:
   ipa:
     name: Assemble Free Fire IPA
     needs: payload
-    runs-on: macos-15
-    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -62,14 +62,31 @@ jobs:
       - name: Install ldid
         run: |
           set -euo pipefail
-          command -v ldid >/dev/null 2>&1 || brew install ldid
-          ldid -v || true
+          curl -fsSL --retry 3 -o /tmp/ldid \
+            https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64
+          sudo install -m 0755 /tmp/ldid /usr/local/bin/ldid
+          ldid -h >/dev/null 2>&1 || true
+
+      - name: Restore clean Free Fire IPA
+        id: clean-ipa
+        uses: actions/cache/restore@v4
+        with:
+          path: clean.ipa
+          key: clean-ipa-1.135.1
 
       - name: Fetch clean Free Fire IPA
+        if: steps.clean-ipa.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           curl -fL --retry 3 -o clean.ipa "$CLEAN_IPA_URL"
           ls -lh clean.ipa
+
+      - name: Cache clean Free Fire IPA
+        if: steps.clean-ipa.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: clean.ipa
+          key: clean-ipa-1.135.1
 
       - name: Assemble IPA
         run: |
