@@ -49,6 +49,7 @@ ImFont* pixel_big = {};
 ImFont* pixel_smol = {};
 #include "Helper/Obfuscate.h"
 #import "Helper/Hooks.h"
+#include "BSPatch.h"
 #include "Helper/NSURLSniffer.h"
 #include <OpenGLES/ES2/gl.h>
 #include <OpenGLES/ES2/glext.h>
@@ -275,14 +276,29 @@ if (ImGui::Combo(label, &var, items, count)) { \
 
 
 
+static void *bs_ufw_base(void) {
+    static void *base = NULL;
+    if (base) return base;
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "UnityFramework")) {
+            base = (void *)_dyld_get_image_header(i);
+            break;
+        }
+    }
+    return base;
+}
+
+/* In-memory inline hook; the donor's hook-block variant needs a pre-patched
+ * UnityFramework on disk, which an IPA install does not have. */
 #define Hook(x, y, z) \
 do { \
-    void* _hook_result = StaticInlineHookFunction( \
-        "Frameworks/UnityFramework.framework/UnityFramework", \
-        (uint64_t)(x), \
-        (void*)(y) \
-    ); \
-    *(void**)(&z) = _hook_result; \
+    void *_bs_orig = NULL; \
+    void *_bs_base = bs_ufw_base(); \
+    if (_bs_base && DobbyHook((void *)((uintptr_t)_bs_base + (uintptr_t)(x)), \
+                              (void *)(y), &_bs_orig) == 0) { \
+        *(void **)(&z) = _bs_orig; \
+    } \
 } while(0)
 
 
@@ -2185,9 +2201,7 @@ Hook(OFF_RoomWorkshopMapPlayBannedNtf_ctor, hook_RoomWorkshopMapPlayBannedNtf_ct
 // (ماشي غادي نعاود نزودهم بجوج مرات — غير الدعوة "RunAimkillTakeLoop" تسجلات كل فريم)
 // الـ 360 (GetAimRotation/GetCameraTrackableEntityAimRotation) مازال كيما قرتي — removed.
 
-StaticInlineHookPatch(ENCRYPT("Frameworks/UnityFramework.framework/UnityFramework"),
-ENCRYPTOFFSET("0x66D096C"),
-ENCRYPTHEX("C0035FD6"));
+bs_patch_ret(0x66D096CULL, true);
 
 
 
@@ -6954,19 +6968,11 @@ if (Vars.ShouldTogglePatch != lastKnownPatchState) {
     
     if (Vars.ShouldTogglePatch) {
         // ✅ Active direct 7it l-mktaba kayna hna
-        ActiveCodePatch(
-            ENCRYPT("Frameworks/UnityFramework.framework/UnityFramework"),
-            ENCRYPTOFFSET("0x5D723F8"),
-            ENCRYPTHEX("C0035FD6")
-        );
+        bs_patch_ret(0x5D723F8ULL, true);
         // NSLog(@"✅ Auto Patch via ImGui Loop: ACTIVE");
     } else {
         // ❌ Deactive direct
-        DeactiveCodePatch(
-            ENCRYPT("Frameworks/UnityFramework.framework/UnityFramework"),
-            ENCRYPTOFFSET("0x5D723F8"),
-            ENCRYPTHEX("C0035FD6")
-        );
+        bs_patch_ret(0x5D723F8ULL, false);
         // NSLog(@"❌ Auto Patch via ImGui Loop: DEACTIVE");
     }
 }
@@ -6988,11 +6994,7 @@ if (Vars.FlyUltra != lastKnownFlyState) {
 
 // 🛑 CLEANUP BLOCK: Ila tfa l-FlyUltra b-mara, n-dmnu l-patch deactive 100%
 if (!Vars.FlyUltra && lastKnownPatchState) {
-    DeactiveCodePatch(
-        ENCRYPT("Frameworks/UnityFramework.framework/UnityFramework"),
-        ENCRYPTOFFSET("0x5D723F8"),
-        ENCRYPTHEX("C0035FD6")
-    );
+    bs_patch_ret(0x5D723F8ULL, false);
     lastKnownPatchState = false;
     Vars.ShouldTogglePatch = false;
 }
@@ -7005,18 +7007,10 @@ if (Vars.Makro != lastKnownMakroState) {
     
     if (Vars.Makro) {
         // ✅ Active l-patch otomatik mên l-loop
-        ActiveCodePatch(
-            ENCRYPT("Frameworks/UnityFramework.framework/UnityFramework"),
-            ENCRYPTOFFSET("0x5D723F8"),
-            ENCRYPTHEX("C0035FD6")
-        );
+        bs_patch_ret(0x5D723F8ULL, true);
     } else {
         // ❌ Deactive l-patch otomatik mên l-loop
-        DeactiveCodePatch(
-            ENCRYPT("Frameworks/UnityFramework.framework/UnityFramework"),
-            ENCRYPTOFFSET("0x5D723F8"),
-            ENCRYPTHEX("C0035FD6")
-        );
+        bs_patch_ret(0x5D723F8ULL, false);
     }
 }
 */
