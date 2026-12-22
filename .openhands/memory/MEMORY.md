@@ -1,25 +1,31 @@
 # Project memory
 
-- **Active line (2026-12-22): branch `il2cpp-patch` in `Ghbb`.** Cheat is a
-  Tencent InjectFix patch (`Assembly-CSharp-patch.bytes`) run by Free Fire's own
-  IFix VM. No dylib, no re-sign, no bundle change. Old `builder/`+`dylib/` line
-  is retired (integrity failures + 1.02 GiB IPA cost TrollStore 17 GB of writes).
-- Delivery: patcher app (`app/`, 3105 from PlexusVN/aimlock-hzz, deployment
-  target 15.0) writes `Documents/localConfig.json {"testCodePatch":true}` +
-  `Documents/Assembly-CSharp-patch.bytes` into the FF container.
-- FF 1.135.1 ships a hardened IFix fork: 181 shuffled opcodes, `PatchEnvelope`
-  with Magic+signature, `PatchManager.OptimizeLoadVerified`. Unsigned patches
-  only load via `OptimizeLoad` while `GameConfig.TestCodePatch` is true.
-- `patchgen/` (vendored from dtnhan205/proxymenu): `tools/verify_ifix_patch.py`
-  passes on the OB56 dump (dialect `target-flag-v1`, 0 errors) — patch format
-  matches the title. `tools/update_from_dump.py` runs but only emits 21
-  unvalidated bindings; the template targets 1.132.x.
-- Compiler step is Windows-only (`build.ps1` -> `csc.exe`); portable mcs/dotnet
-  build is TODO.
-- OB56 dump artifacts live in Ghbb release `dump-ob56` (dump.cs.gz,
-  DummyDll.tgz); source of truth DSWUnity-15-26 branch `dump/ob56-20261216`
-  (private — a CI token of another repo cannot read it; encode `ref` slashes).
-- The 3105 app's `ExploitSupportPolicy` only covers 17-18.7.1 + 26/27; iOS 15/16
-  need the DarkSword bands from `DSWUnity-15-26/Cofi/kexploit` merged in.
-- macOS CI cancelled jobs after ~15 min with no steps; app workflow is
-  dispatch-only for now.
+- **Active line (2026-12-22): branch `il2cpp-patch` in `Ghbb`.** The cheat is a
+  Tencent InjectFix patch run by Free Fire's own IFix VM. No dylib, no re-sign,
+  no bundle change. Old `builder/`+`dylib/` line retired.
+- **Delivery (confirmed by a recovered working injector):** write
+  `<persistentDataPath>/localconfig.json` = `{"testCodePatch":true,"resetGuest":true}`
+  (lowercase name, 40 B) and `<persistentDataPath>/Assembly-CSharp-patch.bytes`
+  into FF's data dir. iOS `persistentDataPath` = `<container>/Documents`.
+  `testCodePatch` is what lets the VM load an unsigned patch.
+- **A working reference patch exists and verifies against our OB56 dump**:
+  `Lixense/ff-ace-anticheat-analysis` `teamproxy/payload_modes/ALL01_*_Assembly-CSharp-patch.bytes`
+  (20 867 B, 2 VM methods, 88 externals, 53 strings, ESP via canvas + COW.GamePlay.Player).
+  Only warnings are Android-only externals.
+- The aimlock artifact the user downloaded is **not** raw patch bytes: it is an
+  encrypted UnityFS AssetBundle (Unity 2018.4.12f1, UnityCN key index 4) for the
+  native `CodePatch` loader (`CodePatch/Assembly-CSharp-patch`). Key is in
+  UnityFramework; UnityPy's metadata-derived brute force returns None.
+- FF 1.135.1's IFix fork: 181 shuffled opcodes, `PatchEnvelope` with signature,
+  `PatchManager.OptimizeLoadVerified`; `verify_ifix_patch.py` handles the dialect
+  (`target-flag-v1`).
+- `patchgen/` from dtnhan205/proxymenu; compiler step is Windows-only (`csc.exe`).
+  OB56 dump lives in Ghbb release `dump-ob56`; source DSWUnity-15-26 branch
+  `dump/ob56-20261216` (private; encode `ref` slashes as %2F).
+- **CI**: `patchgen` green. `app` runs a ubuntu validator (`tools/check_app_project.py`)
+  because macOS jobs here queue ~15 min and get cancelled without a runner; the
+  IPA is built locally with `app/build.sh` (needs Xcode).
+- 3105 app: target `3105`, product `NovaX.app`, bundle id
+  `com.apple.mobile.MobileHouseArrest`, deployment target now 15.0.
+  `ExploitSupportPolicy` covers 17-18.7.1 + 26/27 only; 15/16 needs the DarkSword
+  bands from `DSWUnity-15-26/Cofi/kexploit`.
