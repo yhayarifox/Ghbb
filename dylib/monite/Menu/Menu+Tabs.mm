@@ -305,7 +305,12 @@
         curY = CGRectGetMaxY(rowHideSpec.frame) + kGapBeforeDivider;
 
         const char *protectionState = bs_bypass_state();
-        NSString *protectionDetail = protectionState ? ML(protectionState) : @"unavailable";
+        NSString *protectionDetail = @"unavailable";
+        if (protectionState && strcmp(protectionState, "ready") == 0) {
+            protectionDetail = ML("ready");
+        } else if (protectionState && strcmp(protectionState, "extracting") == 0) {
+            protectionDetail = ML("extracting");
+        }
         UIView *rowProtection = [self makeStatusRowWithTitle:ML("Protection")
                                                       detail:protectionDetail];
         CGRect fProt = rowProtection.frame; fProt.origin.y = PixelAlign(curY); rowProtection.frame = fProt;
