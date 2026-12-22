@@ -260,3 +260,71 @@ sources and produced a misleading red run.
 Fix: `build-dylib.yml` removed; `build-ff-ipa.yml` owns payload + IPA.
 
 Status: FIXED.
+
+---
+
+## BUG-013 — snapshot extractor buffered whole entries (jetsam risk)
+
+Manifest: first-launch extraction allocated `malloc(uncompressed)` per entry.
+`UnityFramework` is 207 MB, so on a 3 GB device (iPhone 8 / SE2) the peak
+allocation overlapped with Unity's own footprint.
+
+Evidence: `BSZip.c` `inflate_to(...)` + `malloc(uncompressed)`; entry sizes from
+`unzip -l blacksword.zip`.
+
+Root cause: whole-entry inflate instead of streaming.
+
+Fix: `inflate_stream_to_file()` inflates through a 64 KB window straight into
+the destination fd; only symlink targets (tiny) stay buffered. Verified byte
+exact against 400 random entries by CRC32 (0 mismatches) and 5.0 s for the full
+3448-entry snapshot.
+
+Status: FIXED (built into product-1.0.3).
+
+Lesson: the extractor runs inside the game process; every temporary allocation
+is a jetsam candidate. Stream, never buffer.
+
+---
+
+## BUG-014 — dyld hiding exposed a header/name mismatch
+
+Manifest: `_dyld_get_image_name(i)` returned `libobjc` for our index while
+`_dyld_get_image_header(i)` still returned our own header, so a detector that
+cross-checks the pair sees an image claiming to be libobjc but pointing at a
+foreign Mach-O.
+
+Fix: one compacted index space — `_dyld_image_count` returns the visible count
+and name/header/slide map visible index → raw index through a hidden-image mask.
+`objc_getClassList` now filters by `bs_class_is_ours()` (payload segment range)
+instead of a name prefix.
+
+Status: FIXED (product-1.0.1).
+
+---
+
+## BUG-015 — `ML()` cannot take a runtime string
+
+Manifest: CI `-Werror`: `sizeof (protectionState) will return the size of the
+pointer` and `variable 'protectionState' cannot be implicitly captured in a
+lambda` in `Menu+Tabs.mm`.
+
+Root cause: Monite's `ML("...")` is a compile-time obfuscation macro that
+measures the literal; passing a `const char *` breaks it.
+
+Fix: compare the state string with `strcmp` and call `ML()` with literals.
+
+Status: FIXED.
+
+---
+
+## BUG-016 — category method appended after `@end`
+
+Manifest: `method definition for 'makeStatusRowWithTitle:detail:' not found` /
+`missing context for method declaration`.
+
+Root cause: the new method was appended at end of file, past the category's
+`@end`.
+
+Fix: insert before the final `@end`.
+
+Status: FIXED.
