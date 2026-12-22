@@ -93,7 +93,9 @@ jobs:
           set -euo pipefail
           python3 builder/make_ipa.py \
             --ipa clean.ipa \
-            --dylib build-input/Monite.dylib \
+            --dylib build-input/BlackSword.dylib \
+            --payload-name BlackSword.dylib \
+            --no-snapshot \
             --out FreeFire-BlackSword-1.135.1.ipa \
             --ldid "$(command -v ldid)" 2>&1 | tee assemble.log
 
