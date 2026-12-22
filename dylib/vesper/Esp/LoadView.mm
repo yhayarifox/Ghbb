@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 #import "new_bypass.h"
 #include "Includes.h"
 #import "menuIcon.h"

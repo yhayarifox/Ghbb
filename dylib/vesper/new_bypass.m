@@ -242,7 +242,12 @@ static int stub_stat(const char *p, struct stat *b) {
     }
     return orig_stat ? orig_stat(p, b) : -1;
 }
-static int stub_lstat(const char *p, struct stat *b) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_lstat ? orig_lstat(p, b) : -1; }
+static int stub_lstat(const char *p, struct stat *b) {
+    if (is_jb_path(p)) { errno = ENOENT; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean)) && orig_lstat && orig_lstat(clean, b) == 0) return 0;
+    return orig_lstat ? orig_lstat(p, b) : -1;
+}
 static int stub_fstat(int fd, struct stat *b) { return orig_fstat ? orig_fstat(fd, b) : -1; }
 static int stub_close(int fd) { return orig_close ? orig_close(fd) : 0; }
 static int stub_fclose(FILE *f) { return orig_fclose ? orig_fclose(f) : 0; }
@@ -251,10 +256,35 @@ static int stub_stat64(const char *p, void *b) { if (is_jb_path(p)) { errno = EN
 static int stub_lstat64(const char *p, void *b) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_lstat64 ? orig_lstat64(p, b) : -1; }
 static int stub_fstatat64(int d, const char *p, void *b, int f) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_fstatat64 ? orig_fstatat64(d, p, b, f) : -1; }
 static int stub_statfs(const char *p, struct statfs *b) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_statfs ? orig_statfs(p, b) : -1; }
-static int stub_access(const char *p, int m) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_access ? orig_access(p, m) : -1; }
+static int stub_access(const char *p, int m) {
+    if (is_jb_path(p)) { errno = ENOENT; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean)) && orig_access && orig_access(clean, m) == 0) return 0;
+    return orig_access ? orig_access(p, m) : -1;
+}
 static int stub_faccessat(int d, const char *p, int m, int f) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_faccessat ? orig_faccessat(d, p, m, f) : -1; }
-static int stub_open(const char *p, int f, mode_t m) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_open ? orig_open(p, f, m) : -1; }
-static int stub_openat(int d, const char *p, int f, mode_t m) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_openat ? orig_openat(d, p, f, m) : -1; }
+static int stub_open(const char *p, int f, mode_t m) {
+    if (is_jb_path(p)) { errno = ENOENT; return -1; }
+    if ((f & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) == 0) {
+        char clean[2048];
+        if (redirect_path(p, clean, sizeof(clean)) && orig_open) {
+            int fd = orig_open(clean, f, m);
+            if (fd >= 0) return fd;
+        }
+    }
+    return orig_open ? orig_open(p, f, m) : -1;
+}
+static int stub_openat(int d, const char *p, int f, mode_t m) {
+    if (is_jb_path(p)) { errno = ENOENT; return -1; }
+    if ((f & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) == 0) {
+        char clean[2048];
+        if (redirect_path(p, clean, sizeof(clean)) && orig_openat) {
+            int fd = orig_openat(d, clean, f, m);
+            if (fd >= 0) return fd;
+        }
+    }
+    return orig_openat ? orig_openat(d, p, f, m) : -1;
+}
 static int stub_open_dprotected_np(const char *p, int f, mode_t m, int c, int dp) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_open_dprotected_np ? orig_open_dprotected_np(p, f, m, c, dp) : -1; }
 static FILE *stub_fopen(const char *p, const char *m) {
     if (is_jb_path(p)) { errno = ENOENT; return NULL; }
@@ -267,7 +297,15 @@ static FILE *stub_fopen(const char *p, const char *m) {
 }
 static FILE *stub_freopen(const char *p, const char *m, FILE *f) { if (is_jb_path(p)) { errno = ENOENT; return NULL; } return orig_freopen ? orig_freopen(p, m, f) : NULL; }
 static int stub_fcntl(int fd, int cmd, void *arg) { return orig_fcntl ? orig_fcntl(fd, cmd, arg) : -1; }
-static DIR *stub_opendir(const char *p) { if (is_jb_path(p)) { errno = ENOENT; return NULL; } return orig_opendir ? orig_opendir(p) : NULL; }
+static DIR *stub_opendir(const char *p) {
+    if (is_jb_path(p)) { errno = ENOENT; return NULL; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean)) && orig_opendir) {
+        DIR *d = orig_opendir(clean);
+        if (d) return d;
+    }
+    return orig_opendir ? orig_opendir(p) : NULL;
+}
 static struct dirent *stub_readdir(DIR *d) {
     if (!orig_readdir) return NULL;
     struct dirent *e;
@@ -585,7 +623,7 @@ static BOOL swz_fileExistsAtPath(id self, SEL _cmd, NSString *path) {
     if (!orig_fileExistsAtPath) return NO;
     if (path) {
         char clean[2048];
-        if (is_ufw_path(path.UTF8String) && redirect_path(path.UTF8String, clean, sizeof(clean)))
+        if (redirect_path(path.UTF8String, clean, sizeof(clean)))
             return orig_fileExistsAtPath(self, _cmd, [NSString stringWithUTF8String:clean]);
     }
     return orig_fileExistsAtPath(self, _cmd, path);
@@ -596,7 +634,7 @@ static NSData *swz_dataWithContentsOfFile(id self, SEL _cmd, NSString *path) {
     if (!orig_dataWithContentsOfFile) return nil;
     if (path) {
         char clean[2048];
-        if (is_ufw_path(path.UTF8String) && redirect_path(path.UTF8String, clean, sizeof(clean)))
+        if (redirect_path(path.UTF8String, clean, sizeof(clean)))
             return orig_dataWithContentsOfFile(self, _cmd, [NSString stringWithUTF8String:clean]);
     }
     return orig_dataWithContentsOfFile(self, _cmd, path);
