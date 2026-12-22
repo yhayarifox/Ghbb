@@ -29,37 +29,51 @@ dylib/blacksword/Bypass  the anti-detection layer
 `machotool.check_signature` walks the CodeDirectory and compares SHA-256 page
 hashes with the file, so a broken re-sign fails the build instead of the device.
 
-## 2. Payload (`dylib/blacksword/`)
+## 2. Payload (`dylib/vesper/`)
 
 Theos tweak, arm64, iOS 15.0+, `install_name @rpath/BlackSword.dylib`.
-Derived from the OB56 donor core (see `docs/RESOURCES.md`), rebranded, with our
-anti-detection layer on top.
+Copied from the vesper-x / Fluorite lineage (`bilalslaoui2098-hub/dylib-vesper-x-`,
+see `docs/BUGJOURNAL.md` NOTE), rebranded to BlackSword.
 
-- `LoadView/` — menu host: a floating draggable icon is added to the system
-  canvas overlay (secure-`UITextField` layer), so the menu floats above the
-  game without SpringBoard hosting; falls back to the foreground scene window.
-- `ImGuiDrawView.mm` — the menu and the feature set; installs the hooks in
+- `Esp/LoadView.mm` — menu host: a floating draggable icon lives in the system
+  canvas overlay (secure-`UITextField` layer); 5 s after
+  `UIApplicationDidFinishLaunching`, inside `@try/@catch`.
+- `ImGuiDrawView.mm` — the menu and the feature set; `hook()` calls in
   `viewDidLoad`.
-- `Helper/Hooks.h` — feature hooks and offsets (`getRealOffset(UnityFramework
-  base + offset)`).
-- `Bypass/` — see below.
+- `Helper/Hooks.h` — feature offsets (`getRealOffset(...)`).
+- `new_bypass.m` — the anti-detection layer (see below).
+- `hook/` — inline hook engine (`ldr x16/br x16` thunk) + mach exception server.
+
+The previous payload (`dylib/blacksword`, CHAMALY core) stays in the tree for
+reference but is no longer what CI builds.
 
 ## 3. Hooks and patches
 
-Two mechanisms, both **memory only**:
+`hook(address[], function[], count)` (`hook/hook.c`) writes a 16-byte arm64
+thunk (`ldr x16,#8; br x16; .quad fn`) after `vm_protect`, keeps the original
+16 bytes for `unhook()`, and never hooks the same address twice. All of it is
+memory only; nothing is written to the bundle.
 
-- `Hook(x, y, z)` → `DobbyHook(ufw_base() + x, y, &z)`, where `ufw_base()` is
-  the image header of the loaded `UnityFramework`.
-- `bs_patch_ret(offset, enable)` (`Bypass/BSPatch.mm`) → `vm_protect` + write
-  `0xD65F03C0` (`ret`); the original instruction is cached per offset for the
-  disable path.
+The CHAMALY-era helpers (`StaticInlineHookFunction`, `ActiveCodePatch`,
+`StaticInlineHookPatch`) required hook blocks written into the UnityFramework
+Mach-O on disk and are gone (BUG-018).
 
-The donor's `StaticInlineHookFunction` / `ActiveCodePatch` /
-`StaticInlineHookPatch` are **not** used: they resolve through hook blocks that
-must be written into the UnityFramework Mach-O on disk before launch, which an
-installed IPA never has (BUG-018).
+## 4. Anti-detection (`dylib/vesper/new_bypass.m`, `hook/hook.c`)
 
-## 4. Anti-detection (`dylib/blacksword/Bypass/`)
+### Clean container
+
+The IPA ships a pristine copy of the bundle at
+`FreeFire.app/vesper/FreeFire.app` (`builder/make_ipa.py --clean-copy`, signed
+tree skipped so `_CodeSignature` stays original). At install time the payload
+sets `g_bundle_path`/`g_clean_prefix` and redirects:
+
+- `fopen`, `stat` — any path under the live bundle;
+- `NSFileManager -fileExistsAtPath:`, `NSData +dataWithContentsOfFile:` — the
+  `UnityFramework` paths.
+
+Paths containing `vesper/` are never redirected, so the copy is not recursive.
+
+### Layer table (`dylib/blacksword/Bypass/` — legacy payload)
 
 | file | role |
 |---|---|
@@ -71,8 +85,11 @@ installed IPA never has (BUG-018).
 
 ## 5. Known limits
 
+- The IPA is ~1.02 GiB: the stock bundle plus the pristine clean container.
+  The device needs ~2.1 GiB free to install it.
 - The menu lives in the game process, so it is visible while Free Fire is
   foreground — which is always the case in play.
+- Do not run TrollFools on this IPA (BUG-021: it injects the payload twice).
 - Hook offsets are bound to this UnityFramework build (1.135.1 / OB56); 36 of
   37 were verified as exact function starts. A game update needs a re-verify.
 - A jailbroken device that already has `CydiaSubstrate` in the game process is
