@@ -21,11 +21,23 @@ signer can keep `group.com.novax.app`.
 
 ## In CI
 
-`app.yml` is upstream's workflow. It needs a **macOS runner**, and this private
-repository does not get one: every attempt stays queued with `runner_name: ""`
-and is cancelled (2 s to 15 min). Public repositories get macOS minutes for
-free, and the app sources are public upstream, so a public mirror or fork of
-`PlexusVN/aimlock-hzz` builds it without exposing anything new.
+`app.yml` is upstream's workflow and it needs a **macOS runner**. This account
+never gets one, and the repository is public already
+(`repos/gireevbatyr2-a11y/Ghbb` -> `"private": false`):
+
+```
+run 51097087483  job "build"  started 15:33:05  completed 15:48:06  steps 0
+                 runner_name ""  conclusion cancelled     (exactly 15 min)
+run 51093604576  macos-14      completed in 2 s           runner_name ""
+```
+
+A 15-minute queue that ends in `cancelled` with zero steps and no runner name is
+the "no macOS capacity/entitlement for this account" path, not a workflow bug.
+Ubuntu jobs on the same repo run normally (`patchgen`, the old `patcher` job).
+
+So the IPA has to come from a Mac, or from a CI service that grants macOS
+runners to this account (Codemagic, Bitrise, Cirrus). Nothing in the repository
+can change that.
 
 ## What the app does on its own
 

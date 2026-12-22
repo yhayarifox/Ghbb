@@ -104,3 +104,23 @@ docs/IFIX-ARCHITECTURE.md   mechanism, evidence, gaps, roadmap
   downloads patches via `ProtectedDownloadService`. As-is it applies nothing
   without the author's key, so "run it unchanged and see" also needs a decision
   about that gate.
+
+## 2026-12-22 macOS runners: confirmed unavailable, repo is public
+
+- `repos/gireevbatyr2-a11y/Ghbb` reports `"private": false`, so this is not a
+  public/private question. The account itself gets no macOS capacity: jobs sit
+  15 minutes with `runner_name: ""`, zero steps, then `cancelled`
+  (run 51097087483); `macos-14` ends in 2 s with the same empty runner name
+  (run 51093604576). Ubuntu jobs on the same repo are fine.
+- Do not keep re-dispatching macOS jobs — it burns 15 minutes per attempt and
+  changes nothing. The IPA comes from a Mac or a CI service that grants macOS to
+  this account.
+- License gate removed in `app/`: `AppSecurityConfiguration.licenseGateEnabled
+  = false` short-circuits `AuthManager.login()`/`reVerify()`/`startMonitor()`,
+  and `networkProtectionEnforced`/`deviceEnvironmentEnforced` are off so the
+  server-bound `AppIntegrityRuntime` and `NetworkAccessGate` stop blocking.
+- `LocalPatchInstaller` (appended to `helpers/ContainerStore.swift`) writes the
+  bundled `Assembly-CSharp-patch.bytes` + `localconfig.json` into
+  `<FF>/Documents/` on launch and logs `patch: launch install -> …`. The payload
+  is a bundle resource (`3105AP00`/`3105AP01` in the pbxproj). This is the whole
+  product path: no server, no license, no download.
