@@ -1,0 +1,27 @@
+# Changelog — BlackSword for Free Fire
+
+## product-1.0.1 — 2026-12-22
+
+Payload
+- dyld image hiding now uses one compacted index space across
+  `_dyld_image_count` / `_dyld_get_image_name` / `_dyld_get_image_header` /
+  `_dyld_get_image_vmaddr_slide`; a header/name cross-check no longer exposes
+  the payload.
+- `objc_getClassList` drops every class living inside the payload's segments
+  (was: name prefix only).
+- `-[NSProcessInfo environment]` filtered of `DYLD_*` / safe-mode keys.
+- jailbreak/emulator path list widened (fstab, apt/dpkg, TrollStore, frida,
+  corellium, sileo, sshd config, …).
+- payload builds without the rootless scheme: no `/var/jb` rpaths in the dylib.
+
+Injector/builder
+- `make_ipa.py` keeps the existing `LC_CODE_SIGNATURE` while inserting the load
+  command and lets ldid replace it (ldid rejects a truncated `__LINKEDIT`).
+- `is_macho` ignores files shorter than 4 bytes.
+- the IPA job runs on ubuntu with the Procursus `ldid` binary; the clean IPA is
+  cached between runs.
+
+## product-1.0.0 — 2026-12-22
+
+- first shipping IPA: snapshot bypass, hidden artifacts, anti-debug, signed
+  launcher + UnityFramework + DataDomeSDK + payload, `verify_ipa.py` 14/14.
