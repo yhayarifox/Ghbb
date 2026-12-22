@@ -24,6 +24,11 @@ static const char *kHiddenFragments[] = {
     "/private/var/lib/apt", "/bin/bash", "/bin/sh", "/usr/bin/ssh", "/etc/ssh",
     "/private/var/jb", "/usr/libexec/sftp-server", "/usr/lib/libjailbreak",
     "CydiaSubstrate", "libblackjack", "/.installed_unc0ver", "/.bootstrapped",
+    "/etc/fstab", "/etc/apt", "/etc/dpkg", "/var/cache/apt", "/var/lib/cydia",
+    "/usr/libexec/cydia", "/usr/share/jailbreak", "/usr/libexec/dpkg",
+    "frida", "TrollStore", "corellium", "libcynject", "/usr/sbin/frida",
+    "/var/mobile/Library/Preferences/com.saurik", "org.coolstar.sileo",
+    "/var/log/syslog", "/etc/ssh/sshd_config",
     NULL,
 };
 

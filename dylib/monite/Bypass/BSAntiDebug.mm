@@ -199,6 +199,21 @@ static int hook_class_list(Class *buffer, int count) {
     return kept;
 }
 
+static NSDictionary *(*orig_process_info_env)(id, SEL);
+static NSDictionary *hook_process_info_env(id self, SEL _cmd) {
+    NSDictionary *env = orig_process_info_env ? orig_process_info_env(self, _cmd) : nil;
+    if (!env.count) return env ?: @{};
+    NSMutableDictionary *copy = [NSMutableDictionary dictionaryWithCapacity:env.count];
+    for (NSString *key in env) {
+        if ([key hasPrefix:@"DYLD_"] || [key hasPrefix:@"_SafeMode"] ||
+            [key hasPrefix:@"_MSSafeMode"] || [key isEqualToString:@"JAVA_TOOL_OPTIONS"]) {
+            continue;
+        }
+        copy[key] = env[key];
+    }
+    return copy;
+}
+
 static id (*orig_objc_getClass)(const char *);
 static id hook_objc_getClass(const char *name) {
     if (name && (strncmp(name, "Monite", 6) == 0)) return NULL;
@@ -259,6 +274,11 @@ int bs_install_antidebug(void) {
         {"SecCodeCheckValidity", (void *)hook_sec_check, (void **)&orig_sec_check},
         {"SecStaticCodeCheckValidity", (void *)hook_sec_static_check, (void **)&orig_sec_static_check},
     };
+    Method env_method = class_getInstanceMethod([NSProcessInfo class], @selector(environment));
+    if (env_method) {
+        orig_process_info_env = (NSDictionary *(*)(id, SEL))method_setImplementation(
+            env_method, (IMP)hook_process_info_env);
+    }
     int patched = bs_rebind_symbols(bindings, (int)(sizeof(bindings) / sizeof(bindings[0])));
     silence_datadome();
     return patched;
