@@ -190,6 +190,10 @@ def main():
             sys.exit('[build] ldid not found; pass --ldid or --skip-sign')
         entitlements_xml = ldid_extract(args.ldid, launcher)
 
+    if args.clean_copy and not args.no_snapshot:
+        print('[build] --clean-copy implies --no-snapshot (no zip snapshot)')
+        args.no_snapshot = True
+
     if not args.no_snapshot:
         staging = os.path.join(work, args.snapshot_name)
         entries = snapshot(app_dir, staging)
