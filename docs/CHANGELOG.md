@@ -43,3 +43,16 @@ Injector/builder
 
 - first shipping IPA: snapshot bypass, hidden artifacts, anti-debug, signed
   launcher + UnityFramework + DataDomeSDK + payload, `verify_ipa.py` 14/14.
+
+## product-1.0.4 (2026-12-22)
+
+- Payload is the OB56 hook core (`dylib/blacksword`), 1.8 MB arm64, MinOS 15.0.
+  Monite is no longer shipped.
+- No pristine-bundle snapshot: product IPA is 518 MB (543,002,007 B),
+  SHA-256 `8e5d8285fa6715f08c51bdfb8a934e5da7d65b328d13cf7d43cf2a6537428078`.
+- Hooks are in-memory (`DobbyHook` on the UnityFramework image); the three `ret`
+  patches use `bs_patch_ret` (`vm_protect` + write). The donor's on-disk hook
+  blocks are gone (BUG-018).
+- Menu window resolution is scene-safe and the icon lives in the system canvas
+  overlay, so it floats above the game.
+- `product-1.0.3` deleted; `clean-1.135.1` (decrypted 1.135.1) is the CI base.
