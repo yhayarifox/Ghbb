@@ -304,12 +304,8 @@
         [scroll addSubview:rowHideSpec];
         curY = CGRectGetMaxY(rowHideSpec.frame) + kGapBeforeDivider;
 
-        NSString *protectionDetail = @"unavailable";
-        switch (bs_bypass_state()) {
-            case 1: protectionDetail = ML("ready"); break;
-            case 0: protectionDetail = ML("extracting"); break;
-            default: break;
-        }
+        const char *protectionState = bs_bypass_state();
+        NSString *protectionDetail = protectionState ? ML(protectionState) : @"unavailable";
         UIView *rowProtection = [self makeStatusRowWithTitle:ML("Protection")
                                                       detail:protectionDetail];
         CGRect fProt = rowProtection.frame; fProt.origin.y = PixelAlign(curY); rowProtection.frame = fProt;
