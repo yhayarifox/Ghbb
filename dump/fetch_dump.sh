@@ -10,16 +10,17 @@ set -euo pipefail
 REPO=${REPO:-gireevbatyr2-a11y/DSWUnity-15-26}
 REF=${REF:-dump/ob56-20261216}
 DIR=${DIR:-dump/ob56-20261216}
+REF_ENC=${REF//\//%2F}   # the contents API needs the branch slash encoded
 mkdir -p "$DIR"
 
 fetch() {
   local path="$1" out="$2"
   [ -s "$out" ] && { echo "have $out"; return; }
   if command -v gh >/dev/null 2>&1; then
-    gh api "repos/$REPO/contents/$path?ref=$REF" -H 'Accept: application/vnd.github.raw' > "$out"
+    gh api "repos/$REPO/contents/$path?ref=$REF_ENC" -H 'Accept: application/vnd.github.raw' > "$out"
   else
     curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-      "https://api.github.com/repos/$REPO/contents/$path?ref=$REF" -H 'Accept: application/vnd.github.raw' > "$out"
+      "https://api.github.com/repos/$REPO/contents/$path?ref=$REF_ENC" -H 'Accept: application/vnd.github.raw' > "$out"
   fi
   echo "$out $(stat -c%s "$out" 2>/dev/null || stat -f%z "$out")"
 }
