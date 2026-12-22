@@ -1,10 +1,11 @@
 name: app (3105 patcher)
 
 on:
-  push:
-    paths: ['app/**', '.github/workflows/app.yml']
-  pull_request:
+  # macOS runners were unreliable for this tree (jobs cancelled after ~15 min
+  # with no steps recorded); build locally or dispatch by hand until fixed.
   workflow_dispatch:
+  pull_request:
+    paths: ['app/**', '.github/workflows/app.yml']
 
 jobs:
   build:
