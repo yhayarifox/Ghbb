@@ -35,3 +35,26 @@ jobs:
             --template patchgen/src/ESPLogic.template.cs \
             --generated /tmp/gen --no-readme
           wc -l /tmp/gen/bindings.tsv
+
+      - name: Payload pack (localconfig.json + patch)
+        run: |
+          mkdir -p out
+          cp patchgen/baseline/Assembly-CSharp-patch-neutral.bytes out/Assembly-CSharp-patch.bytes
+          printf '{"testCodePatch":true,"resetGuest":true}' > out/localconfig.json
+          python3 - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile('out/blacksword-payload.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+              for p in pathlib.Path('out').glob('*'):
+                  if p.suffix != '.zip':
+                      z.write(p, p.name)
+          PY
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blacksword-payload
+          path: |
+            out/Assembly-CSharp-patch.bytes
+            out/localconfig.json
+            out/blacksword-payload.zip
+          if-no-files-found: error

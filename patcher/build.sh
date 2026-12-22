@@ -34,7 +34,17 @@ mkdir -p "$APP"
   main.m -o "$APP/$BIN"
 
 cp Info.plist "$APP/Info.plist"
+cp entitlements.plist "$APP/entitlements.plist"
 printf 'APPL????' > "$APP/PkgInfo"
+# TrollStore re-signs on install, but embedding the entitlements keeps them
+# with the binary if it is installed through another loader.
+if command -v ldid >/dev/null 2>&1; then
+  ldid -S"$PWD/entitlements.plist" "$APP/$BIN"
+  echo "[build] signed with entitlements"
+else
+  echo "[build] ldid not found: IPA ships unsigned (TrollStore fake-signs)"
+fi
+
 PAYLOAD=${PAYLOAD:-payload/Assembly-CSharp-patch.bytes}
 cp "$PAYLOAD" "$APP/Assembly-CSharp-patch.bytes"
 printf '{"testCodePatch":true,"resetGuest":true}' > "$APP/localconfig.json"
