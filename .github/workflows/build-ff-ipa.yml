@@ -31,7 +31,7 @@ jobs:
           make clean package FINALPACKAGE=1 FOR_RELEASE=1 2>&1 | tee payload-build.log
           mkdir -p packages
           test -f packages/Monite.dylib
-          ldid -S packages/Monite.dylib || "$THEOS/bin/ldid" -S packages/Monite.dylib
+          if command -v ldid >/dev/null 2>&1; then ldid -S packages/Monite.dylib; fi
           ls -lh packages/
       - name: Upload build log
         if: always()
