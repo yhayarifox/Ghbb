@@ -1,0 +1,101 @@
+name: "build Free Fire IPA (payload + bypass)"
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - 'dylib/monite/**'
+      - 'builder/**'
+      - '.github/workflows/build-ff-ipa.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CLEAN_IPA_URL: https://github.com/gireevbatyr2-a11y/Ghbb/releases/download/injector-1.0.0/Free.Fire_1.135.1.ipa
+
+jobs:
+  payload:
+    name: Build Monite.dylib
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Randomblock1/theos-action@v1
+      - name: Build payload
+        run: |
+          set -euo pipefail
+          cd dylib/monite
+          make clean package FINALPACKAGE=1 FOR_RELEASE=1 2>&1 | tee payload-build.log
+          mkdir -p packages
+          test -f packages/Monite.dylib
+          ldid -S packages/Monite.dylib || "$THEOS/bin/ldid" -S packages/Monite.dylib
+          ls -lh packages/
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: payload-log
+          path: dylib/monite/payload-build.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monite-dylib
+          path: dylib/monite/packages/Monite.dylib
+          if-no-files-found: error
+
+  ipa:
+    name: Assemble Free Fire IPA
+    needs: payload
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: monite-dylib
+          path: build-input
+
+      - name: Install ldid
+        run: |
+          set -euo pipefail
+          command -v ldid >/dev/null 2>&1 || brew install ldid
+          ldid -v || true
+
+      - name: Fetch clean Free Fire IPA
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o clean.ipa "$CLEAN_IPA_URL"
+          ls -lh clean.ipa
+
+      - name: Assemble IPA
+        run: |
+          set -euo pipefail
+          python3 builder/make_ipa.py \
+            --ipa clean.ipa \
+            --dylib build-input/Monite.dylib \
+            --out FreeFire-BlackSword-1.135.1.ipa \
+            --ldid "$(command -v ldid)" 2>&1 | tee assemble.log
+
+      - name: Verify IPA
+        run: |
+          set -euo pipefail
+          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa | tee verify.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assemble-log
+          path: |
+            assemble.log
+            verify.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freefire-blacksword-ipa
+          path: FreeFire-BlackSword-1.135.1.ipa
+          if-no-files-found: error

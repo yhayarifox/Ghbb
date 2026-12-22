@@ -2,12 +2,6 @@ name: "build BlackSword Injector (TrollFools engine)"
 
 on:
   workflow_dispatch:
-  push:
-    branches: ['**']
-    paths:
-      - 'injector/**'
-      - 'dylib/monite/**'
-      - '.github/workflows/build-injector.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -9,6 +9,7 @@
 #import <sched.h>
 #import <mach/mach_time.h>
 #import "Bypass/MoniteAPI.h"
+#include "Bypass/BSBypass.h"
 #import "obfuscate.h"
 #include <time.h>
 #include <vector>
@@ -3453,6 +3454,7 @@ static void StartOfflineMoniteBootstrap(void) {
 
 __attribute__((constructor))
 static void INIT_PATCH_NAME(void) {
+    bs_bypass_install();
     g_plan = "pro";
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{

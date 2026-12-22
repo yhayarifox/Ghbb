@@ -12,13 +12,17 @@ crypto_src = $(wildcard crypto/*.c)
 menu_src = $(wildcard Menu/*.mm)
 
 Monite_USE_MODULES = 0
-Monite_FILES = Cheat/Offsets.cpp Cheat/Globals.mm teste.mm WSClient.mm Cheat/patch.mm MoniteNetwork.mm Icons.m WSLightCrypto.m $(crypto_src) $(menu_src)
+bypass_src = $(wildcard Bypass/*.mm) Bypass/BSRebind.c Bypass/BSZip.c
+
+Monite_FILES = Cheat/Offsets.cpp Cheat/Globals.mm teste.mm WSClient.mm Cheat/patch.mm MoniteNetwork.mm Icons.m WSLightCrypto.m $(crypto_src) $(menu_src) $(bypass_src)
 Monite_CFLAGS += -fobjc-arc \
                  -I$(THEOS_PROJECT_DIR) \
+                 -I$(THEOS_PROJECT_DIR)/Bypass \
                  -I$(THEOS_PROJECT_DIR)/curl/Headers \
                  -Wno-deprecated-declarations -Wno-unused-variable -Wno-unused-value -Wno-unused-function -Wno-unused-label -Wno-unused-parameter -Wno-unknown-warning-option -fno-modules
 Monite_CXXFLAGS += -fexceptions -DJSON_NOEXCEPTION -DMONO_FORCE_NO_EXCEPTIONS \
                    -I$(THEOS_PROJECT_DIR) \
+                   -I$(THEOS_PROJECT_DIR)/Bypass \
                    -I$(THEOS_PROJECT_DIR)/curl/Headers
 Monite_FRAMEWORKS = Foundation UIKit CoreFoundation CoreGraphics QuartzCore Security CoreLocation SystemConfiguration CoreText ImageIO AudioToolbox CFNetwork
 
