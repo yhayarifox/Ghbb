@@ -328,3 +328,99 @@ Root cause: the new method was appended at end of file, past the category's
 Fix: insert before the final `@end`.
 
 Status: FIXED.
+
+---
+
+## BUG-017 — product-1.0.3 exits on launch (no UI at all)
+
+Manifest: the shipped IPA opens and closes immediately; nothing renders.
+
+Root cause (two, both structural):
+1. `make_ipa.py` wrote a 520 MB `blacksword.zip` snapshot of the pristine
+   bundle into the app, so first launch allocated ~1 GB of extra I/O and
+   archive state under the jetsam limit (see BUG-013). The snapshot was only
+   ever read by Monite's path-redirect layer, which the shipped payload never
+   used.
+2. The Monite core itself was never device-proven; its 19 MB menu pulls in
+   Metal + libcurl and does its own module scanning.
+
+Fix: the product no longer carries a snapshot (`make_ipa.py --no-snapshot`) and
+the payload is the donor cheat core (below), 1.8 MB, arm64, MinOS 15.0.
+Product IPA: 518 MB (was 1.07 GB).
+
+Status: FIXED-UNVERIFIED (awaiting device run).
+
+---
+
+## BUG-018 — donor hooks silently no-op in an IPA install
+
+Manifest: after the payload loads, every `Hook(...)` feature is dead; no crash,
+no log.
+
+Root cause: `StaticInlineHookFunction`, `ActiveCodePatch` and
+`DeactiveCodePatch` from `Other/H5hook.h` do not patch code. They look up a
+**hook block** that `StaticInlineHookPatch` must have written into the
+UnityFramework Mach-O *on disk* beforehand, then set `target_replace` in that
+block. A freshly installed IPA has no hook blocks, so every call returns NULL
+and the feature pointers stay NULL.
+
+Fix: `Hook(x, y, z)` now resolves the UnityFramework image base
+(`_dyld_get_image_header` of the first image whose path contains
+"UnityFramework") and calls `DobbyHook(base + x, y, &z)`; the three `ret`
+patches go through `Bypass/BSPatch.mm` (`bs_patch_ret(offset, enable)` —
+`vm_protect` + write `0xD65F03C0`, original instruction cached per offset for
+the disable path). Nothing is written to the bundle.
+
+Status: FIXED-UNVERIFIED.
+
+Lesson: a donor's hook helper is not portable by name. Read what the function
+does before wiring 37 call sites to it — "hook block" ≠ inline hook.
+
+---
+
+## BUG-019 — tweak build fails after linking
+
+Manifest: `You are missing a filter property list` then `make package requires
+you to have a control file`.
+
+Root cause: Theos needs `NAME.plist` (bundle filter) and a `control` file for
+the `tweak`/`package` targets; the donor repo carried them, the port did not.
+
+Fix: `BlackSword.plist` (Bundles: com.dts.freefireth / com.dts.freefiremax) and
+`control` in `dylib/blacksword/`.
+
+Status: FIXED.
+
+---
+
+## BUG-020 — CI never rebuilds on payload changes
+
+Manifest: pushes touching `dylib/blacksword/**` produced no workflow run.
+
+Root cause: the workflow `paths:` filter still listed `dylib/monite/**`.
+
+Fix: filter updated; the clean-IPA cache key and asset name
+(`clean-1.135.1/clean11351.ipa`) also corrected — the 404 came from using the
+local file name instead of the uploaded asset name.
+
+Status: FIXED.
+
+---
+
+## NOTE — Monite 1.132.1 "no-key" reverse (2026-12-22)
+
+`FreeFire_1.132.1_no-key_no-mod-server_needs-resign_UNTESTED.ipa` injects a
+single 19 MB `Frameworks/Monite.dylib` (arm64, Metal + ImGui, links libcurl).
+It contains **no bypass and no unpacking**: no unzip/zip reader, no bundle
+snapshot, no signature or integrity hook, no path redirect. Its only state is
+`runtime.settings.snapshot` / `runtime.ui.snapshot` /
+`runtime.entitlements.snapshot` JSON blobs with `"channel":"offline"`, i.e. the
+menu persists its own toggles; features are ESP (boxes/skeleton/health/names/
+vehicles/airdrop), aimbot (bone, FOV, priority, silent, vectored, trigger),
+speed/spin/fast-medkit. It hooks `Frameworks/UnityFramework.framework/
+UnityFramework` in-process. Nothing is extracted to disk at runtime — the
+"unpacking" in the name refers to the decrypted IPA payload itself.
+
+Conclusion: the industry approach for this class of product is plain dylib
+injection with in-memory hooks. Our snapshot/path-redirect layer was the
+outlier, and it is now removed.
