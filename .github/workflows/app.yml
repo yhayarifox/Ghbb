@@ -19,7 +19,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project app/ThreeOneOSFive.xcodeproj \
-            -scheme ThreeOneOSFive \
+            -target ThreeOneOSFive \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \

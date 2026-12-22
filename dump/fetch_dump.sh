@@ -1,34 +1,36 @@
 #!/usr/bin/env bash
-# Pull the OB56 (1.135.1) il2cpp dump artifacts used by patchgen.
+# Fetch the OB56 (1.135.1) il2cpp dump that patchgen consumes.
 #
-# Source: gireevbatyr2-a11y/DSWUnity-15-26, branch dump/ob56-20261216
-#   dump/ob56-20261216/dump.cs.gz          il2cppdumper output (12.8 MB)
-#   dump/ob56-20261216/DummyDll.tgz        dummy assemblies incl. Assembly-CSharp + IFix.Core
-#   dump/ob56-20261216/script.json.gz      method/string addresses
-#   dump/ob56-20261216/global-metadata.dat.gz
+# Primary source: release `dump-ob56` in this repo (same-repo, so the CI
+# workflow token can read it). Fallback: branch dump/ob56-20261216 of the
+# private DSWUnity-15-26 repo, which needs a token that can read it.
 set -euo pipefail
-REPO=${REPO:-gireevbatyr2-a11y/DSWUnity-15-26}
-REF=${REF:-dump/ob56-20261216}
+REPO=${REPO:-gireevbatyr2-a11y/Ghbb}
+TAG=${TAG:-dump-ob56}
+UPSTREAM=${UPSTREAM:-gireevbatyr2-a11y/DSWUnity-15-26}
+UPSTREAM_REF=${UPSTREAM_REF:-dump/ob56-20261216}
 DIR=${DIR:-dump/ob56-20261216}
-REF_ENC=${REF//\//%2F}   # the contents API needs the branch slash encoded
 mkdir -p "$DIR"
 
-fetch() {
-  local path="$1" out="$2"
-  [ -s "$out" ] && { echo "have $out"; return; }
-  if command -v gh >/dev/null 2>&1; then
-    gh api "repos/$REPO/contents/$path?ref=$REF_ENC" -H 'Accept: application/vnd.github.raw' > "$out"
-  else
-    curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-      "https://api.github.com/repos/$REPO/contents/$path?ref=$REF_ENC" -H 'Accept: application/vnd.github.raw' > "$out"
-  fi
-  echo "$out $(stat -c%s "$out" 2>/dev/null || stat -f%z "$out")"
+have() { [ -s "$1" ]; }
+
+from_release() {
+  have "$DIR/dump.cs.gz" && have "$DIR/DummyDll.tgz" && return 0
+  command -v gh >/dev/null 2>&1 || return 1
+  gh release download "$TAG" --repo "$REPO" --dir "$DIR" \
+    --pattern 'dump.cs.gz' --pattern 'DummyDll.tgz' --clobber 2>/dev/null || return 1
 }
 
-fetch "dump/ob56-20261216/dump.cs.gz"            "$DIR/dump.cs.gz"
-fetch "dump/ob56-20261216/DummyDll.tgz"          "$DIR/DummyDll.tgz"
-fetch "dump/ob56-20261216/script.json.gz"        "$DIR/script.json.gz"
-fetch "dump/ob56-20261216/global-metadata.dat.gz" "$DIR/global-metadata.dat.gz"
+from_upstream() {
+  local ref_enc=${UPSTREAM_REF//\//%2F}
+  command -v gh >/dev/null 2>&1 || return 1
+  gh api "repos/$UPSTREAM/contents/dump/ob56-20261216/dump.cs.gz?ref=$ref_enc" \
+    -H 'Accept: application/vnd.github.raw' > "$DIR/dump.cs.gz" || return 1
+  gh api "repos/$UPSTREAM/contents/dump/ob56-20261216/DummyDll.tgz?ref=$ref_enc" \
+    -H 'Accept: application/vnd.github.raw' > "$DIR/DummyDll.tgz" || return 1
+}
+
+from_release || from_upstream || { echo "no source for the dump (need gh + access)" >&2; exit 1; }
 
 gunzip -kf "$DIR/dump.cs.gz"
 mkdir -p "$DIR/DummyDll" && tar xzf "$DIR/DummyDll.tgz" -C "$DIR"
