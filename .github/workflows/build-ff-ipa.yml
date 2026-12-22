@@ -5,7 +5,7 @@ on:
   push:
     branches: ['**']
     paths:
-      - 'dylib/monite/**'
+      - 'dylib/blacksword/**'
       - 'builder/**'
       - '.github/workflows/build-ff-ipa.yml'
 
