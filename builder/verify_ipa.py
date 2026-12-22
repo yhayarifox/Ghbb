@@ -10,7 +10,7 @@ import machotool
 APP = 'Payload/FreeFire.app'
 
 
-def main(path):
+def main(path, deep=False):
     failures = []
     checks = []
 
@@ -55,6 +55,32 @@ def main(path):
         check('snapshot is pristine', not any('Monite.dylib' in n for n in snapshot_names))
         check('snapshot has code resources', '_CodeSignature/CodeResources' in snapshot_names)
 
+        if deep:
+            import os
+            import tempfile
+            stage = tempfile.mkdtemp(prefix='verify-deep-')
+            entries = snapshot.infolist()
+            written = 0
+            for entry in entries:
+                if entry.is_dir():
+                    continue
+                target = os.path.join(stage, entry.filename)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with snapshot.open(entry) as source, open(target, 'wb') as sink:
+                    while True:
+                        chunk = source.read(1 << 20)
+                        if not chunk:
+                            break
+                        sink.write(chunk)
+                written += 1
+            check('snapshot extracts', written == len([e for e in entries if not e.is_dir()]),
+                  f'{written} files')
+            launcher_min = machotool.min_os_version(f'{stage}/FreeFire')
+            check('snapshot launcher min iOS', launcher_min in ('15.0', '14.0', '13.0'), launcher_min)
+
+    payload_min = machotool.min_os_version('/tmp/verify-Monite.dylib')
+    check('payload min iOS', payload_min is not None and payload_min <= '15.0', payload_min or 'unknown')
+
     width = max(len(name) for name, _, _ in checks)
     for name, ok, detail in checks:
         print(f'{"PASS" if ok else "FAIL"}  {name:<{width}}  {detail}')
@@ -63,4 +89,8 @@ def main(path):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1]))
+    arguments = [value for value in sys.argv[1:] if value != '--deep']
+    if not arguments:
+        print('usage: verify_ipa.py <ipa> [--deep]')
+        sys.exit(2)
+    sys.exit(main(arguments[0], deep='--deep' in sys.argv[1:]))

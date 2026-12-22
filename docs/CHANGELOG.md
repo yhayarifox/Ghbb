@@ -1,5 +1,13 @@
 # Changelog — BlackSword for Free Fire
 
+## product-1.0.2 — 2026-12-22
+
+- Settings row **Protection** (`ready` / `extracting` / `unavailable`).
+- `verify_ipa.py --deep` (CI): extracts the snapshot with the system unzip and
+  checks the launcher's minimum iOS; 17 checks total.
+- Requires iOS 15.0+ (see `payload min iOS`): on 13/14 the loader would refuse
+  the payload, so 15.0 is the floor of the product.
+
 ## product-1.0.1 — 2026-12-22
 
 Payload

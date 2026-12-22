@@ -100,7 +100,7 @@ jobs:
       - name: Verify IPA
         run: |
           set -euo pipefail
-          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa | tee verify.log
+          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa --deep | tee verify.log
 
       - uses: actions/upload-artifact@v4
         if: always()

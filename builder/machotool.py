@@ -187,3 +187,30 @@ def check_signature(path, samples=48):
         if slot != expected[:len(slot)]:
             return False, f'page {page} mismatch'
     return True, f'{hash_type} pages={slots}'
+
+
+def min_os_version(path):
+    """Return the LC_BUILD_VERSION/LV_MINOS string of a Mach-O, or None."""
+    with open(path, 'rb') as handle:
+        data = handle.read()
+    if len(data) < 32:
+        return None
+    magic = struct.unpack_from('<I', data, 0)[0]
+    if magic != 0xFEEDFACF:
+        return None
+    ncmds = struct.unpack_from('<I', data, 16)[0]
+    cursor = 32
+    for _ in range(ncmds):
+        if cursor + 8 > len(data):
+            return None
+        cmd, size = struct.unpack_from('<II', data, cursor)
+        if cmd == 0x32 and cursor + 16 <= len(data):
+            value = struct.unpack_from('<I', data, cursor + 12)[0]
+            return f'{value >> 16}.{(value >> 8) & 0xFF}'
+        if cmd == 0x24 and cursor + 12 <= len(data):
+            value = struct.unpack_from('<I', data, cursor + 8)[0]
+            return f'{value >> 16}.{(value >> 8) & 0xFF}'
+        if size < 8:
+            return None
+        cursor += size
+    return None
