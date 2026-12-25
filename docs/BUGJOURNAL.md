@@ -1126,3 +1126,65 @@ libFFRuntime.dylib` 29/29; undefined symbols system libraries only.
 Release `fixed-1.135.1-bug033` asset `FreeFire-BlackSword-1.135.1.ipa`,
 size 626146470 bytes, sha256
 `edb04e4a5945a9227b7db8a8e8f9988d13a77e709d259233709dccbdaec288fe`.
+
+Dated addendum (2026-12-25, device verified): user installed
+`fixed-1.135.1-bug033` on iPhone13,2 / iOS 27.2.1; the login hotfix
+completes and the game reaches the login/account screen. BUG-033 is FIXED on
+device.
+
+---
+
+## BUG-034 - game UI unclickable while the menu is closed: overlay window hit-tests to itself (`fixed-1.135.1-bug033`)
+
+Date: 2026-12-25
+
+Manifest (user, iPhone13,2 / iOS 27.2.1): on `fixed-1.135.1-bug033` the
+hotfix works and the game loads to the login/account screen, but the game
+does not respond to any touch - tapping "create account" and the rest of the
+game UI does nothing. The circle icon and the ImGui menu still open and
+respond to touches.
+
+Dated addendum to BUG-030 / BUG-031 (entries kept, append-only): the claim
+that game UI taps worked after the BUG-030 fix was not true for the game
+screen under the overlay. BUG-030 re-enabled the overlay host but only
+vetoed the passthrough in the root view's `hitTest:`; the overlay `UIWindow`
+itself still hit-tested to itself whenever no subview was hit, so the game
+window underneath never received the touch. This stayed hidden while
+BUG-031/032 died at the hotfix dialog and `Fix Login` hid only the Metal
+view (the overlay window stayed up); it became the blocker now that BUG-033
+lets the game reach the login UI.
+
+Evidence (`dylib/vesper/Esp/LoadView.mm` at `32c59a3`):
+1. `BSOverlayWindow` is a separate `UIWindow` at `windowLevel = 10000010`
+   with `rootViewController.view = BSPassthroughView`.
+2. `BSPassthroughView -hitTest:withEvent:` returns nil when the hit is the
+   view itself, but `UIView`'s default hit-test then falls back to returning
+   the window (`hit == self`). `BSOverlayWindow` did not override
+   `hitTest:withEvent:`.
+3. With the menu closed, `self.view.userInteractionEnabled = NO` on the
+   MTKView; the icon covers only its 50x50 frame; every other point on the
+   screen hit-tests to the overlay window and is swallowed. With the menu
+   open the MTKView is interactive and gets the touches (menu works).
+4. The 3-finger toggle still fires because it is hooked on
+   `UIWindow sendEvent:` for all windows; the extra feature buttons
+   (underground/blamyban/telekill/ninja/ghost) are added to the game's
+   `keyWindow`, not to the overlay window.
+
+Root cause: the overlay window had no window-level hit-test veto, so the
+window itself absorbed every touch outside the icon/menu instead of passing
+it to the game window below.
+
+Fix (`fixed-1.135.1-bug034`):
+- `dylib/vesper/Esp/LoadView.mm`: `BSOverlayWindow` overrides
+  `hitTest:withEvent:`: when `[super hitTest:]` returns the window itself or
+  the root passthrough view, return nil; otherwise return the hit view. Icon
+  and open-menu hits still resolve to their views; everything else returns
+  nil and UIKit routes the touch to the game window underneath. The
+  `BSPassthroughView` veto stays as defence in depth.
+- One variable: window-level touch passthrough only.
+
+Status: FIXED-UNVERIFIED (CI and device pending).
+
+Lesson: a passthrough overlay must veto the hit in the overlay window's
+`hitTest:withEvent:`, not only in its root view; `UIWindow` is itself the
+fallback hit-tested view and will swallow touches meant for windows below.

@@ -33,6 +33,17 @@ UIView* hideRecordView;
 - (BOOL)_isWindowServerHostingManaged { return NO; }
 - (BOOL)_shouldCreateContextAsSecure { return YES; }
 - (BOOL)_isSecure { return YES; }
+// UIView hitTest falls back to the window itself when no subview is hit, so
+// vetoing the root view alone still left the top window swallowing every
+// touch over the game while the menu was closed (BUG-034). Return nil from the
+// window for anything that is not one of our interactive subviews; UIKit then
+// sends the touch to the game window underneath. The icon (hidden button) and
+// the open menu (Metal view) still hit their own views here.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit == self || hit == self.rootViewController.view) return nil;
+    return hit;
+}
 @end
 
 @interface BSPassthroughView : UIView @end
