@@ -31,7 +31,6 @@
 #import <CommonCrypto/CommonCrypto.h>
 #import "fishhook.h"
 #include "hook/hook.h"
-#include "hook/ff_gates.h"
 
 // Clean-container redirect state is owned by hook.c.
 extern char g_bundle_path[1024];
@@ -1205,8 +1204,10 @@ static void install_clean_swizzles(void) {
     if (prev && !orig_processInfoEnvironment) orig_processInfoEnvironment = (NSDictionary *(*)(id, SEL))prev;
 }
 
-// UnityFramework loads after this dylib's constructor. Poll for it, install
-// the inline protocol gates first, then rebind its imports.
+// UnityFramework loads after this dylib's constructor. Poll for it, then
+// rebind its imports. No __TEXT bytes are ever written here: iOS 27 TXM kills
+// the process with CODESIGNING/Invalid Page when a modified code page is
+// executed (BUG-029).
 static void *rebind_retry_thread(void *arg) {
     (void)arg;
     for (int i = 0; i < 150; i++) {
@@ -1220,7 +1221,6 @@ static void *rebind_retry_thread(void *arg) {
         }
         if (found) {
             usleep(500 * 1000);
-            ff_gates_install();
             install_rebinds();
             return NULL;
         }

@@ -781,10 +781,9 @@ bool antiban(void* instance) {
     void* ghostMain = (void*)getRealOffset(ENCRYPTOFFSET("0x105C0DC8C")); // main ghost effect
 
     if (sender.on && !ghostState) {
-        // فعل الـ Ghost
-        hook((void*[]){ ghostMain },
-             (void*[]){ (void*)FUNC_GHOST },
-             1);
+        // فعل الـ Ghost — the game function is not patched at runtime:
+        // rewriting UnityFramework __TEXT kills the process under TXM (BUG-029).
+        (void)ghostMain;
         func_ghost = true;
         ghostState = true;
 
@@ -802,7 +801,6 @@ bool antiban(void* instance) {
 
     } else if (!sender.on && ghostState) {
         // إيقاف الـ Ghost
-        unhook(ghostMain);
         func_ghost = false;
         ghostState = false;
 
@@ -1109,16 +1107,6 @@ style.ItemSpacing = ImVec2(6.0f, 2.0f);
     CGFloat w = screen.size.width;
     CGFloat h = screen.size.height;
     self.view = [[MTKView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
-void* address[] = {
-(void*)getRealOffset(ENCRYPTOFFSET("0x54D3060")),
-
-
-    };
-    void* function[] = {
-        (void*)Guest,
-    };
-    hook(address, function, 1);
-
 }
 - (void)viewDidLoad {
     [super viewDidLoad];

@@ -773,3 +773,67 @@ CI artifact; not yet run on an iPhone).
 Lesson: with `-undefined dynamic_lookup`, any app symbol that is declared but
 missing from `BlackSword_FILES` links clean and kills the process on first
 call. Audit the built dylib's undefined symbol table every build.
+
+---
+
+## BUG-029 — launch crash after BUG-028 fix: runtime `__TEXT` patches rejected by TXM
+
+Manifest: `fixed-1.135.1` (commit `d2fe449`, BUG-028 fixed) launched, ran
+~7 seconds, then closed on the same iPhone.
+
+Evidence (`FreeFire-2026-12-25-071630.ips`, pid 57158, incident
+`45FABA34-AECF-4DDA-A3DB-8A43637AAB02`, launched 07:16:20.1247, captured
+07:16:27.4776, iPhone13,2 iOS 27.2.1 24B156):
+1. `exception`: `EXC_BAD_ACCESS` / `SIGKILL`,
+   `KERN_PROTECTION_FAILURE at 0x0000000113d6bc08`, `termination`
+   `CODESIGNING/Invalid Page`, `ktriageinfo`
+   `"VM - (arg = 0x0) Failed to fault in a page with execute permissions"`,
+   `codeSigningFlags 0x22002305`, `codeSigningMonitor 2`.
+2. `usedImages`: `libFFRuntime.dylib` base `0x105248000`,
+   `UnityFramework` base `0x112740000`. Triggered main thread:
+   frame 0 `UnityFramework+0x162bc08` (pc = `0x113d6bc08`),
+   frame 1 `UnityFramework+0x54e1940` (lr = `0x117c21940`), both inside
+   UnityFramework. The previous crash at `pc=0` inside `libFFRuntime` is gone.
+3. `0x162bc08` lies in the 16 KiB page `0x1628000..0x162BFFF`. The BUG-025
+   inline gate `SendMessageToChatChannel` is installed at UnityFramework
+   `0x1629A60` — the same page. `ff_gates_install()` called `hook()`
+   (`hook/hook.c`), which `vm_protect(VM_PROT_WRITE|VM_PROT_COPY)` + memcpy's
+   a 16-byte `ldr x16,#8; br x16; .quad func` thunk over `__TEXT` and flips it
+   back to RX. On iOS 27 TXM the rewritten page no longer matches the code
+   signature; the next execute fault on that page is denied and the process
+   is killed with `CODESIGNING/Invalid Page`. The game happened to hit another
+   function on page `0x1628000` 7 seconds after launch.
+4. A second runtime `__TEXT` patch was armed at init in
+   `ImGuiDrawView.mm -loadView`: `hook(getRealOffset(0x54D3060), Guest)` —
+   page `0x54D0000`; the Ghost switch also called `hook/unhook` on
+   `getRealOffset(0x105C0DC8C)` (offset beyond the 185 MB UnityFramework image,
+   so it was already a wild address). Any of these would produce the same
+   TXM kill.
+
+Root cause: BUG-025 added inline arm64 gates that patch UnityFramework
+`__TEXT` at runtime, and the inherited `loadView` Guest hook did the same.
+Under TXM (A12+ devices on current iOS) code pages are signature-checked on
+execute; in-memory code modification is fatal, unlike data-page writes.
+
+Fix:
+- `new_bypass.m`: removed `#include "hook/ff_gates.h"` and the
+  `ff_gates_install()` call; retry thread now only installs the import
+  rebinds.
+- `ImGuiDrawView.mm`: removed the `loadView` Guest `hook()` block and the
+  Ghost switch `hook()`/`unhook()` calls (the timer UI remains; no code
+  page is touched).
+- `dylib/vesper/Makefile`: dropped `hook/ff_gates.c` and
+  `hook/mach_excServer.c` from `BlackSword_FILES`. `hook/hook.c` stays only
+  because it owns the clean-container redirect globals; its `hook()` is no
+  longer called.
+
+Status: FIXED-UNVERIFIED (rebuilt, verified 25/25 and audited in CI; not yet
+run on an iPhone).
+
+Lesson: on TXM-enforced iOS, never write to `__TEXT` at runtime — not gates,
+not inline hooks. Data-page writes (fishhook rebinds, ObjC method_setImplementation)
+are the only runtime patching that survives.
+
+Addendum (2026-12-25) to BUG-025: the seven inline FFANTI gates described
+there are removed from the payload by BUG-029; they cannot be shipped as
+runtime `__TEXT` patches on iOS 27.
