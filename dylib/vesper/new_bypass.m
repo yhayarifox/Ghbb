@@ -1,4 +1,4 @@
-// new_bypass.m — Fluorite-style Stub* bypass family (hardened)
+// new_bypass.m — runtime hiding, clean-container redirect and protocol gates.
 #import "new_bypass.h"
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
@@ -10,6 +10,8 @@
 #import <sys/mount.h>
 #import <dirent.h>
 #import <unistd.h>
+#import <stdlib.h>
+#import <limits.h>
 #import <string.h>
 #import <stdio.h>
 #import <stdint.h>
@@ -19,14 +21,19 @@
 #import <dlfcn.h>
 #import <pthread.h>
 #import <stdarg.h>
+#import <ifaddrs.h>
+#import <net/if.h>
 #import <mach/mach.h>
+#import <mach/task_info.h>
+#import <mach/vm_map.h>
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 #import <CommonCrypto/CommonCrypto.h>
 #import "fishhook.h"
 #include "hook/hook.h"
+#include "hook/ff_gates.h"
 
-// Clean-container redirect: hook.c owns these globals.
+// Clean-container redirect state is owned by hook.c.
 extern char g_bundle_path[1024];
 extern char g_clean_prefix[1024];
 
@@ -35,6 +42,9 @@ extern char g_clean_prefix[1024];
 #endif
 #ifndef ENOATTR
 #define ENOATTR 93
+#endif
+#ifndef P_TRACED
+#define P_TRACED 0x00000800
 #endif
 extern int ptrace(int request, pid_t pid, caddr_t addr, int data);
 
@@ -67,13 +77,15 @@ static char    *(*orig_realpath)(const char *, char *) = NULL;
 static int      (*orig_getattrlist)(const char *, void *, void *, size_t, unsigned long) = NULL;
 static ssize_t  (*orig_getxattr)(const char *, const char *, void *, size_t, uint32_t, int) = NULL;
 static ssize_t  (*orig_listxattr)(const char *, char *, size_t, int) = NULL;
+static int      (*orig_getifaddrs)(struct ifaddrs **) = NULL;
 static int      (*orig_ptrace)(int, pid_t, caddr_t, int) = NULL;
 static int      (*orig_sysctl)(int *, u_int, void *, size_t *, void *, size_t) = NULL;
 static int      (*orig_sysctlbyname)(const char *, void *, size_t *, void *, size_t) = NULL;
-static int      (*orig_task_info)(task_name_t, task_flavor_t, task_info_t, mach_msg_type_number_t *) = NULL;
+static int      (*orig_task_info)(mach_port_t, task_flavor_t, task_info_t, mach_msg_type_number_t *) = NULL;
 static pid_t    (*orig_getppid)(void) = NULL;
 static pid_t    (*orig_fork)(void) = NULL;
 static unsigned char *(*orig_CC_MD5)(const void *, CC_LONG, unsigned char *) = NULL;
+static unsigned char *(*orig_CC_SHA1)(const void *, CC_LONG, unsigned char *) = NULL;
 static unsigned char *(*orig_CC_SHA256)(const void *, CC_LONG, unsigned char *) = NULL;
 static uint32_t (*orig_dyld_image_count)(void) = NULL;
 static const char *(*orig_dyld_get_image_name)(uint32_t) = NULL;
@@ -88,8 +100,173 @@ static kern_return_t (*orig_vm_read_overwrite)(vm_map_read_t, vm_address_t, vm_s
 static kern_return_t (*orig_mach_vm_read_overwrite)(vm_map_read_t, uint64_t, uint64_t, uint64_t, uint64_t *) = NULL;
 static kern_return_t (*orig_vm_read)(vm_map_t, vm_address_t, vm_size_t, vm_offset_t *, mach_msg_type_number_t *) = NULL;
 static const char **(*orig_objc_copyImageNames)(uint32_t *) = NULL;
+static int      (*orig_objc_getClassList)(Class *, int) = NULL;
+static Class   *(*orig_objc_copyClassList)(unsigned int *) = NULL;
+static Class    (*orig_objc_getClass)(const char *) = NULL;
+static Class    (*orig_objc_lookUpClass)(const char *) = NULL;
+static Class    (*orig_objc_getMetaClass)(const char *) = NULL;
 static IMP      (*orig_method_getImplementation)(Method) = NULL;
 static IMP      (*orig_class_getMethodImplementation)(Class, SEL) = NULL;
+
+// ---------- XOR-obfuscated strings (key 0xA7, decoded once at install) ----------
+static const unsigned char xs_cache_seg[7] = {
+    0x89, 0xC4, 0xC6, 0xC4, 0xCF, 0xC2, 0xA7
+};
+
+static const unsigned char xs_vesper_seg[7] = {
+    0xD1, 0xC2, 0xD4, 0xD7, 0xC2, 0xD5, 0xA7
+};
+
+static const unsigned char xs_bypass_seg[7] = {
+    0xC5, 0xDE, 0xD7, 0xC6, 0xD4, 0xD4, 0xA7
+};
+
+static const unsigned char xs_payload_name[19] = {
+    0xCB, 0xCE, 0xC5, 0xE1, 0xE1, 0xF5, 0xD2, 0xC9, 0xD3, 0xCE, 0xCA, 0xC2,
+    0x89, 0xC3, 0xDE, 0xCB, 0xCE, 0xC5, 0xA7
+};
+
+static const unsigned char xs_old_payload_name[17] = {
+    0xE5, 0xCB, 0xC6, 0xC4, 0xCC, 0xF4, 0xD0, 0xC8, 0xD5, 0xC3, 0x89, 0xC3,
+    0xDE, 0xCB, 0xCE, 0xC5, 0xA7
+};
+
+static const unsigned char xs_jb_paths[846] = {
+    0x88, 0xE6, 0xD7, 0xD7, 0xCB, 0xCE, 0xC4, 0xC6, 0xD3, 0xCE, 0xC8, 0xC9,
+    0xD4, 0x88, 0xE4, 0xDE, 0xC3, 0xCE, 0xC6, 0x89, 0xC6, 0xD7, 0xD7, 0xA7,
+    0x88, 0xE6, 0xD7, 0xD7, 0xCB, 0xCE, 0xC4, 0xC6, 0xD3, 0xCE, 0xC8, 0xC9,
+    0xD4, 0x88, 0xF4, 0xCE, 0xCB, 0xC2, 0xC8, 0x89, 0xC6, 0xD7, 0xD7, 0xA7,
+    0x88, 0xE6, 0xD7, 0xD7, 0xCB, 0xCE, 0xC4, 0xC6, 0xD3, 0xCE, 0xC8, 0xC9,
+    0xD4, 0x88, 0xFD, 0xC2, 0xC5, 0xD5, 0xC6, 0x89, 0xC6, 0xD7, 0xD7, 0xA7,
+    0x88, 0xE6, 0xD7, 0xD7, 0xCB, 0xCE, 0xC4, 0xC6, 0xD3, 0xCE, 0xC8, 0xC9,
+    0xD4, 0x88, 0xEE, 0xC9, 0xD4, 0xD3, 0xC6, 0xCB, 0xCB, 0xC2, 0xD5, 0x89,
+    0xC6, 0xD7, 0xD7, 0xA7, 0x88, 0xE6, 0xD7, 0xD7, 0xCB, 0xCE, 0xC4, 0xC6,
+    0xD3, 0xCE, 0xC8, 0xC9, 0xD4, 0x88, 0xE1, 0xCE, 0xCB, 0xDD, 0xC6, 0x89,
+    0xC6, 0xD7, 0xD7, 0xA7, 0x88, 0xEB, 0xCE, 0xC5, 0xD5, 0xC6, 0xD5, 0xDE,
+    0x88, 0xEA, 0xC8, 0xC5, 0xCE, 0xCB, 0xC2, 0xF4, 0xD2, 0xC5, 0xD4, 0xD3,
+    0xD5, 0xC6, 0xD3, 0xC2, 0x88, 0xEA, 0xC8, 0xC5, 0xCE, 0xCB, 0xC2, 0xF4,
+    0xD2, 0xC5, 0xD4, 0xD3, 0xD5, 0xC6, 0xD3, 0xC2, 0x89, 0xC3, 0xDE, 0xCB,
+    0xCE, 0xC5, 0xA7, 0x88, 0xEB, 0xCE, 0xC5, 0xD5, 0xC6, 0xD5, 0xDE, 0x88,
+    0xEA, 0xC8, 0xC5, 0xCE, 0xCB, 0xC2, 0xF4, 0xD2, 0xC5, 0xD4, 0xD3, 0xD5,
+    0xC6, 0xD3, 0xC2, 0x88, 0xE3, 0xDE, 0xC9, 0xC6, 0xCA, 0xCE, 0xC4, 0xEB,
+    0xCE, 0xC5, 0xD5, 0xC6, 0xD5, 0xCE, 0xC2, 0xD4, 0xA7, 0x88, 0xEB, 0xCE,
+    0xC5, 0xD5, 0xC6, 0xD5, 0xDE, 0x88, 0xE1, 0xD5, 0xC6, 0xCA, 0xC2, 0xD0,
+    0xC8, 0xD5, 0xCC, 0xD4, 0x88, 0xE4, 0xDE, 0xC3, 0xCE, 0xC6, 0xF4, 0xD2,
+    0xC5, 0xD4, 0xD3, 0xD5, 0xC6, 0xD3, 0xC2, 0x89, 0xC1, 0xD5, 0xC6, 0xCA,
+    0xC2, 0xD0, 0xC8, 0xD5, 0xCC, 0xA7, 0x88, 0xC5, 0xCE, 0xC9, 0x88, 0xC5,
+    0xC6, 0xD4, 0xCF, 0xA7, 0x88, 0xC5, 0xCE, 0xC9, 0x88, 0xD4, 0xCF, 0xA7,
+    0x88, 0xD2, 0xD4, 0xD5, 0x88, 0xD4, 0xC5, 0xCE, 0xC9, 0x88, 0xD4, 0xD4,
+    0xCF, 0xC3, 0xA7, 0x88, 0xC2, 0xD3, 0xC4, 0x88, 0xC6, 0xD7, 0xD3, 0xA7,
+    0x88, 0xC2, 0xD3, 0xC4, 0x88, 0xD4, 0xD4, 0xCF, 0xA7, 0x88, 0xD2, 0xD4,
+    0xD5, 0x88, 0xC5, 0xCE, 0xC9, 0x88, 0xD4, 0xD4, 0xCF, 0xA7, 0x88, 0xD2,
+    0xD4, 0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0xC2, 0xDF, 0xC2, 0xC4, 0x88, 0xD4,
+    0xD4, 0xCF, 0xC3, 0x8A, 0xCC, 0xC2, 0xDE, 0xC0, 0xC2, 0xC9, 0x8A, 0xD0,
+    0xD5, 0xC6, 0xD7, 0xD7, 0xC2, 0xD5, 0xA7, 0x88, 0xD7, 0xD5, 0xCE, 0xD1,
+    0xC6, 0xD3, 0xC2, 0x88, 0xD1, 0xC6, 0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0x88,
+    0xC6, 0xD7, 0xD3, 0x88, 0xA7, 0x88, 0xD1, 0xC6, 0xD5, 0x88, 0xCB, 0xCE,
+    0xC5, 0x88, 0xC4, 0xDE, 0xC3, 0xCE, 0xC6, 0xA7, 0x88, 0xD1, 0xC6, 0xD5,
+    0x88, 0xC4, 0xC6, 0xC4, 0xCF, 0xC2, 0x88, 0xC6, 0xD7, 0xD3, 0xA7, 0x88,
+    0xD1, 0xC6, 0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0x88, 0xC3, 0xD7, 0xCC, 0xC0,
+    0xA7, 0x88, 0xD7, 0xD5, 0xCE, 0xD1, 0xC6, 0xD3, 0xC2, 0x88, 0xD1, 0xC6,
+    0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0x88, 0xC3, 0xD7, 0xCC, 0xC0, 0xA7, 0x88,
+    0xD1, 0xC6, 0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0x88, 0xC3, 0xD7, 0xCC, 0xC0,
+    0x88, 0xD4, 0xD3, 0xC6, 0xD3, 0xD2, 0xD4, 0xA7, 0x88, 0x89, 0xCE, 0xC9,
+    0xD4, 0xD3, 0xC6, 0xCB, 0xCB, 0xC2, 0xC3, 0xF8, 0xD2, 0xC9, 0xC4, 0x97,
+    0xD1, 0xC2, 0xD5, 0xA7, 0x88, 0x89, 0xC5, 0xC8, 0xC8, 0xD3, 0xD4, 0xD3,
+    0xD5, 0xC6, 0xD7, 0xD7, 0xC2, 0xC3, 0xF8, 0xC2, 0xCB, 0xC2, 0xC4, 0xD3,
+    0xD5, 0xC6, 0xA7, 0x88, 0xCD, 0xC5, 0x88, 0xA7, 0x88, 0xD1, 0xC6, 0xD5,
+    0x88, 0xCD, 0xC5, 0xA7, 0x88, 0xD2, 0xD4, 0xD5, 0x88, 0xCB, 0xCE, 0xC5,
+    0x88, 0xCB, 0xCE, 0xC5, 0xD4, 0xD2, 0xC5, 0xD4, 0xD3, 0xCE, 0xD3, 0xD2,
+    0xD3, 0xC2, 0x89, 0xC3, 0xDE, 0xCB, 0xCE, 0xC5, 0xA7, 0x88, 0xD2, 0xD4,
+    0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0x88, 0xCB, 0xCE, 0xC5, 0xCD, 0xC6, 0xCE,
+    0xCB, 0xC5, 0xD5, 0xC2, 0xC6, 0xCC, 0x89, 0xC3, 0xDE, 0xCB, 0xCE, 0xC5,
+    0xA7, 0x88, 0xD2, 0xD4, 0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0x88, 0xCB, 0xCE,
+    0xC5, 0xCF, 0xC8, 0xC8, 0xCC, 0xC2, 0xD5, 0x89, 0xC3, 0xDE, 0xCB, 0xCE,
+    0xC5, 0xA7, 0x88, 0xD2, 0xD4, 0xD5, 0x88, 0xCB, 0xCE, 0xC5, 0x88, 0xCB,
+    0xCE, 0xC5, 0xC2, 0xCB, 0xCB, 0xC2, 0xCC, 0xCE, 0xD3, 0x89, 0xC3, 0xDE,
+    0xCB, 0xCE, 0xC5, 0xA7, 0x88, 0xD2, 0xD4, 0xD5, 0x88, 0xCB, 0xCE, 0xC5,
+    0x88, 0xCB, 0xCE, 0xC5, 0xD4, 0xD2, 0xC5, 0xD4, 0xD3, 0xD5, 0xC6, 0xD3,
+    0xC2, 0x89, 0xC3, 0xDE, 0xCB, 0xCE, 0xC5, 0xA7, 0x88, 0xD2, 0xD4, 0xD5,
+    0x88, 0xCB, 0xCE, 0xC5, 0x88, 0xF3, 0xD0, 0xC2, 0xC6, 0xCC, 0xEE, 0xC9,
+    0xCD, 0xC2, 0xC4, 0xD3, 0xA7, 0x88, 0xD2, 0xD4, 0xD5, 0x88, 0xCB, 0xCE,
+    0xC5, 0x88, 0xF3, 0xD0, 0xC2, 0xC6, 0xCC, 0xEB, 0xC8, 0xC6, 0xC3, 0xC2,
+    0xD5, 0x89, 0xC3, 0xDE, 0xCB, 0xCE, 0xC5, 0xA7, 0x88, 0xD2, 0xD4, 0xD5,
+    0x88, 0xCB, 0xCE, 0xC5, 0xC2, 0xDF, 0xC2, 0xC4, 0x88, 0xC2, 0xCB, 0xCB,
+    0xC2, 0xCC, 0xCE, 0xD3, 0xA7, 0x88, 0xD7, 0xD5, 0xCE, 0xD1, 0xC6, 0xD3,
+    0xC2, 0x88, 0xD1, 0xC6, 0xD5, 0x88, 0xCA, 0xC8, 0xC5, 0xCE, 0xCB, 0xC2,
+    0x88, 0xEB, 0xCE, 0xC5, 0xD5, 0xC6, 0xD5, 0xDE, 0x88, 0xF4, 0xCE, 0xCB,
+    0xC2, 0xC8, 0xA7, 0x88, 0xD1, 0xC6, 0xD5, 0x88, 0xCA, 0xC8, 0xC5, 0xCE,
+    0xCB, 0xC2, 0x88, 0xEB, 0xCE, 0xC5, 0xD5, 0xC6, 0xD5, 0xDE, 0x88, 0xF4,
+    0xCE, 0xCB, 0xC2, 0xC8, 0xA7, 0x88, 0xD7, 0xD5, 0xCE, 0xD1, 0xC6, 0xD3,
+    0xC2, 0x88, 0xD1, 0xC6, 0xD5, 0x88, 0xCA, 0xC8, 0xC5, 0xCE, 0xCB, 0xC2,
+    0x88, 0xEB, 0xCE, 0xC5, 0xD5, 0xC6, 0xD5, 0xDE, 0x88, 0xFD, 0xC2, 0xC5,
+    0xD5, 0xC6, 0xA7, 0x88, 0xD1, 0xC6, 0xD5, 0x88, 0xCA, 0xC8, 0xC5, 0xCE,
+    0xCB, 0xC2, 0x88, 0xEB, 0xCE, 0xC5, 0xD5, 0xC6, 0xD5, 0xDE, 0x88, 0xFD,
+    0xC2, 0xC5, 0xD5, 0xC6, 0xA7, 0xA7
+};
+
+static const unsigned char xs_hidden_names[235] = {
+    0xE4, 0xDE, 0xC3, 0xCE, 0xC6, 0xA7, 0xF4, 0xCE, 0xCB, 0xC2, 0xC8, 0xA7,
+    0xFD, 0xC2, 0xC5, 0xD5, 0xC6, 0xA7, 0xEE, 0xC9, 0xD4, 0xD3, 0xC6, 0xCB,
+    0xCB, 0xC2, 0xD5, 0xA7, 0xE1, 0xCE, 0xCB, 0xDD, 0xC6, 0xA7, 0xD4, 0xD2,
+    0xC5, 0xD4, 0xD3, 0xD5, 0xC6, 0xD3, 0xC2, 0xA7, 0xF4, 0xD2, 0xC5, 0xD4,
+    0xD3, 0xD5, 0xC6, 0xD3, 0xC2, 0xA7, 0xD4, 0xD2, 0xC5, 0xD4, 0xD3, 0xCE,
+    0xD3, 0xD2, 0xD3, 0xC2, 0xA7, 0xC2, 0xCB, 0xCB, 0xC2, 0xCC, 0xCE, 0xD3,
+    0xA7, 0xF3, 0xD0, 0xC2, 0xC6, 0xCC, 0xEE, 0xC9, 0xCD, 0xC2, 0xC4, 0xD3,
+    0xA7, 0xF3, 0xD0, 0xC2, 0xC6, 0xCC, 0xEB, 0xC8, 0xC6, 0xC3, 0xC2, 0xD5,
+    0xA7, 0xCB, 0xCE, 0xC5, 0xCF, 0xC8, 0xC8, 0xCC, 0xC2, 0xD5, 0xA7, 0xC3,
+    0xD7, 0xCC, 0xC0, 0xA7, 0xC6, 0xD7, 0xD3, 0xA7, 0xC4, 0xDE, 0xC3, 0xCE,
+    0xC6, 0xA7, 0x89, 0xCE, 0xC9, 0xD4, 0xD3, 0xC6, 0xCB, 0xCB, 0xC2, 0xC3,
+    0xF8, 0xD2, 0xC9, 0xC4, 0x97, 0xD1, 0xC2, 0xD5, 0xA7, 0x89, 0xC5, 0xC8,
+    0xC8, 0xD3, 0xD4, 0xD3, 0xD5, 0xC6, 0xD7, 0xD7, 0xC2, 0xC3, 0xF8, 0xC2,
+    0xCB, 0xC2, 0xC4, 0xD3, 0xD5, 0xC6, 0xA7, 0x89, 0xC4, 0xC6, 0xC4, 0xCF,
+    0xC2, 0xA7, 0xCB, 0xCE, 0xC5, 0xE1, 0xE1, 0xF5, 0xD2, 0xC9, 0xD3, 0xCE,
+    0xCA, 0xC2, 0x89, 0xC3, 0xDE, 0xCB, 0xCE, 0xC5, 0xA7, 0xE5, 0xCB, 0xC6,
+    0xC4, 0xCC, 0xF4, 0xD0, 0xC8, 0xD5, 0xC3, 0x89, 0xC3, 0xDE, 0xCB, 0xCE,
+    0xC5, 0xA7, 0xD1, 0xC2, 0xD4, 0xD7, 0xC2, 0xD5, 0xA7, 0xF1, 0xC2, 0xD4,
+    0xD7, 0xC2, 0xD5, 0xA7, 0xC5, 0xDE, 0xD7, 0xC6, 0xD4, 0xD4, 0xA7, 0xE5,
+    0xDE, 0xD7, 0xC6, 0xD4, 0xD4, 0xA7, 0xA7
+};
+
+static const unsigned char xs_hidden_substr[142] = {
+    0xCB, 0xCE, 0xC5, 0xE1, 0xE1, 0xF5, 0xD2, 0xC9, 0xD3, 0xCE, 0xCA, 0xC2,
+    0xA7, 0xE5, 0xCB, 0xC6, 0xC4, 0xCC, 0xF4, 0xD0, 0xC8, 0xD5, 0xC3, 0xA7,
+    0xC5, 0xDE, 0xD7, 0xC6, 0xD4, 0xD4, 0xA7, 0xE5, 0xDE, 0xD7, 0xC6, 0xD4,
+    0xD4, 0xA7, 0xD1, 0xC2, 0xD4, 0xD7, 0xC2, 0xD5, 0xA7, 0xF1, 0xC2, 0xD4,
+    0xD7, 0xC2, 0xD5, 0xA7, 0xE1, 0xCB, 0xD2, 0xC8, 0xD5, 0xCE, 0xD3, 0xC2,
+    0xA7, 0xEA, 0xF4, 0xEF, 0xC8, 0xC8, 0xCC, 0xA7, 0xE3, 0xC8, 0xC5, 0xC5,
+    0xDE, 0xA7, 0xF4, 0xD2, 0xC5, 0xEF, 0xC8, 0xC8, 0xCC, 0xA7, 0xF4, 0xD2,
+    0xC5, 0xD4, 0xD3, 0xCE, 0xD3, 0xD2, 0xD3, 0xC2, 0xA7, 0xC2, 0xCB, 0xCB,
+    0xC2, 0xCC, 0xCE, 0xD3, 0xA7, 0xCB, 0xCE, 0xC5, 0xCF, 0xC8, 0xC8, 0xCC,
+    0xC2, 0xD5, 0xA7, 0xD4, 0xD2, 0xC5, 0xD4, 0xD3, 0xD5, 0xC6, 0xD3, 0xC2,
+    0xA7, 0xCB, 0xCE, 0xC5, 0xD4, 0xD2, 0xC5, 0xD4, 0xD3, 0xD5, 0xC6, 0xD3,
+    0xC2, 0xA7, 0x89, 0xC4, 0xC6, 0xC4, 0xCF, 0xC2, 0xA7, 0xA7
+};
+
+static char g_cache_seg[sizeof(xs_cache_seg)];
+static char g_vesper_seg[sizeof(xs_vesper_seg)];
+static char g_bypass_seg[sizeof(xs_bypass_seg)];
+static char g_payload_name[sizeof(xs_payload_name)];
+static char g_old_payload_name[sizeof(xs_old_payload_name)];
+static char g_jb_paths[sizeof(xs_jb_paths)];
+static char g_hidden_names[sizeof(xs_hidden_names)];
+static char g_hidden_substr[sizeof(xs_hidden_substr)];
+
+static void xs_decode(char *dst, const unsigned char *src, size_t n) {
+    for (size_t i = 0; i < n; i++) dst[i] = (char)(src[i] ^ 0xA7u);
+    if (n) dst[n - 1] = '\0';
+}
+
+static void strings_init(void) {
+    xs_decode(g_cache_seg, xs_cache_seg, sizeof(xs_cache_seg));
+    xs_decode(g_vesper_seg, xs_vesper_seg, sizeof(xs_vesper_seg));
+    xs_decode(g_bypass_seg, xs_bypass_seg, sizeof(xs_bypass_seg));
+    xs_decode(g_payload_name, xs_payload_name, sizeof(xs_payload_name));
+    xs_decode(g_old_payload_name, xs_old_payload_name, sizeof(xs_old_payload_name));
+    xs_decode(g_jb_paths, xs_jb_paths, sizeof(xs_jb_paths));
+    xs_decode(g_hidden_names, xs_hidden_names, sizeof(xs_hidden_names));
+    xs_decode(g_hidden_substr, xs_hidden_substr, sizeof(xs_hidden_substr));
+}
 
 // ---------- self image tracking ----------
 static const struct mach_header *g_self_header = NULL;
@@ -120,7 +297,10 @@ static void cache_self_image(void) {
         if (lc->cmdsize == 0) break;
         if (lc->cmd == LC_SEGMENT_64) {
             const struct segment_command_64 *seg = (const struct segment_command_64 *)lc;
-            if (strcmp(seg->segname, "__TEXT") == 0) { text_vmaddr = (uintptr_t)seg->vmaddr; break; }
+            if (strcmp(seg->segname, "__TEXT") == 0) {
+                text_vmaddr = (uintptr_t)seg->vmaddr;
+                break;
+            }
         }
         lc = (const struct load_command *)((uintptr_t)lc + lc->cmdsize);
     }
@@ -148,6 +328,10 @@ static int is_self_addr(const void *addr) {
     return a >= g_self_min && a < g_self_max;
 }
 
+static int is_self_class(Class cls) {
+    return cls && is_self_addr((const void *)cls);
+}
+
 static uint32_t real_index_for_visible(uint32_t vis) {
     if (!orig_dyld_image_count || !orig_dyld_get_image_header) return vis;
     uint32_t n = orig_dyld_image_count();
@@ -169,165 +353,325 @@ static int self_is_loaded(void) {
     return 0;
 }
 
-// ---------- jailbreak paths ----------
-static const char *g_jb_paths[] = {
-    "/Applications/Cydia.app", "/Applications/Sileo.app", "/Applications/Zebra.app",
-    "/Applications/Installer.app", "/Applications/Filza.app",
-    "/Library/MobileSubstrate/MobileSubstrate.dylib",
-    "/Library/MobileSubstrate/DynamicLibraries",
-    "/Library/Frameworks/CydiaSubstrate.framework",
-    "/bin/bash", "/bin/sh", "/usr/sbin/sshd", "/etc/apt", "/etc/ssh",
-    "/usr/bin/ssh", "/usr/libexec/sshd-keygen-wrapper",
-    "/private/var/lib/apt/", "/var/lib/cydia", "/var/cache/apt", "/var/lib/dpkg",
-    "/private/var/lib/dpkg", "/var/lib/dpkg/status",
-    "/.installed_unc0ver", "/.bootstrapped_electra", "/jb/", "/var/jb",
-    "/usr/lib/libsubstitute.dylib", "/usr/lib/libjailbreak.dylib",
-    "/usr/lib/libhooker.dylib", "/usr/lib/libellekit.dylib",
-    "/usr/lib/libsubstrate.dylib", "/usr/lib/TweakInject", "/usr/lib/TweakLoader.dylib",
-    "/usr/libexec/ellekit", "/private/var/mobile/Library/Sileo",
-    "/var/mobile/Library/Sileo", "/private/var/mobile/Library/Zebra",
-    "/var/mobile/Library/Zebra",
-    NULL
-};
-
+// ---------- path classification ----------
 static int is_jb_path(const char *p) {
     if (!p) return 0;
-    for (int i = 0; g_jb_paths[i]; i++) {
-        if (strstr(p, g_jb_paths[i])) return 1;
+    for (const char *q = g_jb_paths; *q; q += strlen(q) + 1) {
+        if (strstr(p, q)) return 1;
     }
     return 0;
 }
 
-static int is_hidden_dirent(const char *n) {
-    if (!n) return 0;
-    static const char *bad[] = {
-        "Cydia", "Sileo", "Zebra", "Installer", "Filza",
-        "substrate", "Substrate", "substitute", "ellekit",
-        "TweakInject", "TweakLoader", "libhooker", "dpkg", "apt", "cydia",
-        ".installed_unc0ver", ".bootstrapped_electra", NULL
-    };
-    for (int i = 0; bad[i]; i++) {
-        if (strcmp(n, bad[i]) == 0) return 1;
+static int is_hidden_name(const char *p) {
+    if (!p || !p[0]) return 0;
+    if (g_self_path[0] && strcmp(p, g_self_path) == 0) return 1;
+    for (const char *q = g_hidden_names; *q; q += strlen(q) + 1) {
+        if (strcmp(p, q) == 0) return 1;
+    }
+    for (const char *q = g_hidden_substr; *q; q += strlen(q) + 1) {
+        if (strstr(p, q)) return 1;
     }
     return 0;
+}
+
+static int is_artifact_path(const char *p) {
+    if (!p) return 0;
+    if (g_cache_seg[0] && strstr(p, g_cache_seg)) return 1;
+    if (g_payload_name[0] && strstr(p, g_payload_name)) return 1;
+    if (g_old_payload_name[0] && strstr(p, g_old_payload_name)) return 1;
+    if (g_vesper_seg[0] && strstr(p, g_vesper_seg)) return 1;
+    if (g_bypass_seg[0] && strstr(p, g_bypass_seg)) return 1;
+    if (g_self_path[0] && strcmp(p, g_self_path) == 0) return 1;
+    return 0;
+}
+
+static int is_blocked_path(const char *p) {
+    return is_jb_path(p) || is_artifact_path(p);
+}
+
+static int is_hidden_env_name(const char *name) {
+    if (!name) return 0;
+    if (strncmp(name, "DYLD_", 5) == 0) return 1;
+    if (strcmp(name, "_SafeMode") == 0 || strcmp(name, "_MSSafeMode") == 0 ||
+        strcmp(name, "JAVA_TOOL_OPTIONS") == 0) return 1;
+    if (strstr(name, "JAIL") || strstr(name, "Jail") || strstr(name, "SUBSTRATE") ||
+        strstr(name, "SUBSTITUTE") || strstr(name, "ELLEKIT") || strstr(name, "FRIDA") ||
+        strstr(name, "JB_") || strcasecmp(name, "jbroot") == 0 ||
+        strcasecmp(name, "jbrand") == 0) return 1;
+    return is_hidden_name(name);
 }
 
 // ---------- clean container redirect ----------
-// The IPA ships a pristine copy of the bundle at <bundle>/vesper/FreeFire.app;
-// bundle reads are answered from it so integrity probes see untouched files.
+// Reads under the live bundle are answered from <bundle>/.cache/FreeFire.app,
+// which was copied before the payload was added and never contains .cache.
 static void cache_clean_paths(void) {
     NSString *bundle = [[NSBundle mainBundle] bundlePath];
     if (!bundle) return;
-    strncpy(g_bundle_path, bundle.UTF8String, sizeof(g_bundle_path) - 1);
-    NSString *clean = [bundle stringByAppendingPathComponent:@"vesper/FreeFire.app"];
-    strncpy(g_clean_prefix, clean.UTF8String, sizeof(g_clean_prefix) - 1);
-    NSLog(@"[bs] bundle=%s clean=%s", g_bundle_path, g_clean_prefix);
+    const char *b = bundle.UTF8String;
+    if (!b) return;
+    strncpy(g_bundle_path, b, sizeof(g_bundle_path) - 1);
+    g_bundle_path[sizeof(g_bundle_path) - 1] = '\0';
+    snprintf(g_clean_prefix, sizeof(g_clean_prefix), "%s/%s/FreeFire.app",
+             g_bundle_path, g_cache_seg);
 }
 
 static int redirect_path(const char *p, char *out, size_t outlen) {
     if (!p || !g_bundle_path[0] || !g_clean_prefix[0]) return 0;
-    if (!strstr(p, g_bundle_path) || strstr(p, "vesper/")) return 0;
+    if (is_blocked_path(p)) return 0;
+    if (!strstr(p, g_bundle_path)) return 0;
+    if (g_cache_seg[0] && strstr(p, g_cache_seg)) return 0;
     return redirect_to_clean_c(p, out, outlen) ? 1 : 0;
 }
 
+static void unredirect_path(char *buf, size_t cap) {
+    if (!buf || !cap || !g_clean_prefix[0] || !g_bundle_path[0]) return;
+    size_t n = 0;
+    while (n < cap && buf[n]) n++;
+    if (n == cap) return;
+    char *hit = strstr(buf, g_clean_prefix);
+    if (!hit) return;
+    size_t pre = (size_t)(hit - buf);
+    size_t old_len = strlen(g_clean_prefix);
+    size_t new_len = strlen(g_bundle_path);
+    if (pre + old_len > n) return;
+    size_t rest = n - pre - old_len;
+    if (pre + new_len + rest + 1 > cap) return;
+    memmove(hit + new_len, hit + old_len, rest + 1);
+    memcpy(hit, g_bundle_path, new_len);
+}
+
+static int flags_are_write(int f) {
+    int mask = O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND;
+    return (f & mask) != 0;
+}
+
+static int mode_is_write(const char *m) {
+    if (!m) return 0;
+    return strchr(m, 'w') != NULL || strchr(m, 'a') != NULL || strchr(m, '+') != NULL;
+}
+
 // ---------- filesystem stubs ----------
-// Every stub is NULL-safe: if the real function was not resolved, fail
-// cleanly instead of jumping to NULL.
+// Blocked paths fail closed. Redirected paths use the clean copy with no
+// fallback to the live bundle, so payload artifacts cannot leak through.
 static int stub_stat(const char *p, struct stat *b) {
-    if (is_jb_path(p)) { errno = ENOENT; return -1; }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_stat) { errno = ENOSYS; return -1; }
     char clean[2048];
-    if (redirect_path(p, clean, sizeof(clean)) && orig_stat) {
-        int r = orig_stat(clean, b);
-        if (r == 0) return r;
-    }
-    return orig_stat ? orig_stat(p, b) : -1;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_stat(clean, b);
+    return orig_stat(p, b);
 }
+
 static int stub_lstat(const char *p, struct stat *b) {
-    if (is_jb_path(p)) { errno = ENOENT; return -1; }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_lstat) { errno = ENOSYS; return -1; }
     char clean[2048];
-    if (redirect_path(p, clean, sizeof(clean)) && orig_lstat && orig_lstat(clean, b) == 0) return 0;
-    return orig_lstat ? orig_lstat(p, b) : -1;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_lstat(clean, b);
+    return orig_lstat(p, b);
 }
-static int stub_fstat(int fd, struct stat *b) { return orig_fstat ? orig_fstat(fd, b) : -1; }
-static int stub_close(int fd) { return orig_close ? orig_close(fd) : 0; }
-static int stub_fclose(FILE *f) { return orig_fclose ? orig_fclose(f) : 0; }
-static int stub_fstatat(int d, const char *p, struct stat *b, int f) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_fstatat ? orig_fstatat(d, p, b, f) : -1; }
-static int stub_stat64(const char *p, void *b) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_stat64 ? orig_stat64(p, b) : -1; }
-static int stub_lstat64(const char *p, void *b) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_lstat64 ? orig_lstat64(p, b) : -1; }
-static int stub_fstatat64(int d, const char *p, void *b, int f) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_fstatat64 ? orig_fstatat64(d, p, b, f) : -1; }
-static int stub_statfs(const char *p, struct statfs *b) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_statfs ? orig_statfs(p, b) : -1; }
+
+static int stub_fstat(int fd, struct stat *b) {
+    if (!orig_fstat) { errno = ENOSYS; return -1; }
+    return orig_fstat(fd, b);
+}
+
+static int stub_close(int fd) {
+    if (!orig_close) { errno = ENOSYS; return -1; }
+    return orig_close(fd);
+}
+
+static int stub_fclose(FILE *f) {
+    if (!orig_fclose) { errno = ENOSYS; return EOF; }
+    return orig_fclose(f);
+}
+
+static int stub_fstatat(int d, const char *p, struct stat *b, int f) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_fstatat) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_fstatat(d, clean, b, f);
+    return orig_fstatat(d, p, b, f);
+}
+
+static int stub_stat64(const char *p, void *b) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_stat64) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_stat64(clean, b);
+    return orig_stat64(p, b);
+}
+
+static int stub_lstat64(const char *p, void *b) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_lstat64) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_lstat64(clean, b);
+    return orig_lstat64(p, b);
+}
+
+static int stub_fstatat64(int d, const char *p, void *b, int f) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_fstatat64) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_fstatat64(d, clean, b, f);
+    return orig_fstatat64(d, p, b, f);
+}
+
+static int stub_statfs(const char *p, struct statfs *b) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_statfs) { errno = ENOSYS; return -1; }
+    int r = orig_statfs(p, b);
+    if (r == 0 && b && p && strcmp(p, "/") == 0) b->f_flags |= MNT_ROOTFS;
+    return r;
+}
+
 static int stub_access(const char *p, int m) {
-    if (is_jb_path(p)) { errno = ENOENT; return -1; }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_access) { errno = ENOSYS; return -1; }
     char clean[2048];
-    if (redirect_path(p, clean, sizeof(clean)) && orig_access && orig_access(clean, m) == 0) return 0;
-    return orig_access ? orig_access(p, m) : -1;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_access(clean, m);
+    return orig_access(p, m);
 }
-static int stub_faccessat(int d, const char *p, int m, int f) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_faccessat ? orig_faccessat(d, p, m, f) : -1; }
+
+static int stub_faccessat(int d, const char *p, int m, int f) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_faccessat) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_faccessat(d, clean, m, f);
+    return orig_faccessat(d, p, m, f);
+}
+
 static int stub_open(const char *p, int f, mode_t m) {
-    if (is_jb_path(p)) { errno = ENOENT; return -1; }
-    if ((f & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) == 0) {
-        char clean[2048];
-        if (redirect_path(p, clean, sizeof(clean)) && orig_open) {
-            int fd = orig_open(clean, f, m);
-            if (fd >= 0) return fd;
-        }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_open) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (!flags_are_write(f) && redirect_path(p, clean, sizeof(clean))) {
+        return orig_open(clean, f, m);
     }
-    return orig_open ? orig_open(p, f, m) : -1;
+    return orig_open(p, f, m);
 }
+
 static int stub_openat(int d, const char *p, int f, mode_t m) {
-    if (is_jb_path(p)) { errno = ENOENT; return -1; }
-    if ((f & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) == 0) {
-        char clean[2048];
-        if (redirect_path(p, clean, sizeof(clean)) && orig_openat) {
-            int fd = orig_openat(d, clean, f, m);
-            if (fd >= 0) return fd;
-        }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_openat) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (!flags_are_write(f) && redirect_path(p, clean, sizeof(clean))) {
+        return orig_openat(d, clean, f, m);
     }
-    return orig_openat ? orig_openat(d, p, f, m) : -1;
+    return orig_openat(d, p, f, m);
 }
-static int stub_open_dprotected_np(const char *p, int f, mode_t m, int c, int dp) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_open_dprotected_np ? orig_open_dprotected_np(p, f, m, c, dp) : -1; }
+
+static int stub_open_dprotected_np(const char *p, int f, mode_t m, int c, int dp) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_open_dprotected_np) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (!flags_are_write(f) && redirect_path(p, clean, sizeof(clean))) {
+        return orig_open_dprotected_np(clean, f, m, c, dp);
+    }
+    return orig_open_dprotected_np(p, f, m, c, dp);
+}
+
 static FILE *stub_fopen(const char *p, const char *m) {
-    if (is_jb_path(p)) { errno = ENOENT; return NULL; }
+    if (is_blocked_path(p)) { errno = ENOENT; return NULL; }
+    if (!orig_fopen) { errno = ENOSYS; return NULL; }
     char clean[2048];
-    if (redirect_path(p, clean, sizeof(clean)) && orig_fopen) {
-        FILE *f = orig_fopen(clean, m);
-        if (f) return f;
+    if (!mode_is_write(m) && redirect_path(p, clean, sizeof(clean))) {
+        return orig_fopen(clean, m);
     }
-    return orig_fopen ? orig_fopen(p, m) : NULL;
+    return orig_fopen(p, m);
 }
-static FILE *stub_freopen(const char *p, const char *m, FILE *f) { if (is_jb_path(p)) { errno = ENOENT; return NULL; } return orig_freopen ? orig_freopen(p, m, f) : NULL; }
-static int stub_fcntl(int fd, int cmd, void *arg) { return orig_fcntl ? orig_fcntl(fd, cmd, arg) : -1; }
+
+static FILE *stub_freopen(const char *p, const char *m, FILE *f) {
+    if (is_blocked_path(p)) { errno = ENOENT; return NULL; }
+    if (!orig_freopen) { errno = ENOSYS; return NULL; }
+    char clean[2048];
+    if (!mode_is_write(m) && redirect_path(p, clean, sizeof(clean))) {
+        return orig_freopen(clean, m, f);
+    }
+    return orig_freopen(p, m, f);
+}
+
+static int stub_fcntl(int fd, int cmd, void *arg) {
+    if (!orig_fcntl) { errno = ENOSYS; return -1; }
+    return orig_fcntl(fd, cmd, arg);
+}
+
 static DIR *stub_opendir(const char *p) {
-    if (is_jb_path(p)) { errno = ENOENT; return NULL; }
+    if (is_blocked_path(p)) { errno = ENOENT; return NULL; }
+    if (!orig_opendir) { errno = ENOSYS; return NULL; }
     char clean[2048];
-    if (redirect_path(p, clean, sizeof(clean)) && orig_opendir) {
-        DIR *d = orig_opendir(clean);
-        if (d) return d;
-    }
-    return orig_opendir ? orig_opendir(p) : NULL;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_opendir(clean);
+    return orig_opendir(p);
 }
+
 static struct dirent *stub_readdir(DIR *d) {
     if (!orig_readdir) return NULL;
     struct dirent *e;
     while ((e = orig_readdir(d)) != NULL) {
-        if (!is_hidden_dirent(e->d_name)) return e;
+        if (!is_hidden_name(e->d_name)) return e;
     }
     return NULL;
 }
-static int stub_closedir(DIR *d) { return orig_closedir ? orig_closedir(d) : 0; }
-static ssize_t stub_readlink(const char *p, char *b, size_t s) { if (is_jb_path(p)) { errno = ENOENT; return -1; } return orig_readlink ? orig_readlink(p, b, s) : -1; }
-static char *stub_realpath(const char *p, char *r) { if (is_jb_path(p)) { errno = ENOENT; return NULL; } return orig_realpath ? orig_realpath(p, r) : NULL; }
+
+static int stub_closedir(DIR *d) {
+    if (!orig_closedir) { errno = ENOSYS; return -1; }
+    return orig_closedir(d);
+}
+
+static ssize_t stub_readlink(const char *p, char *b, size_t s) {
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_readlink) { errno = ENOSYS; return -1; }
+    if (b && s > 0) {
+        char clean[2048];
+        if (redirect_path(p, clean, sizeof(clean))) {
+            char tmp[PATH_MAX + 1];
+            ssize_t n = orig_readlink(clean, tmp, PATH_MAX);
+            if (n < 0) return n;
+            tmp[n] = '\0';
+            unredirect_path(tmp, sizeof(tmp));
+            size_t len = strlen(tmp);
+            if (len > s) len = s;
+            memcpy(b, tmp, len);
+            return (ssize_t)len;
+        }
+    }
+    return orig_readlink(p, b, s);
+}
+
+static char *stub_realpath(const char *p, char *r) {
+    if (is_blocked_path(p)) { errno = ENOENT; return NULL; }
+    if (!orig_realpath) { errno = ENOSYS; return NULL; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) {
+        char *res = orig_realpath(clean, r);
+        if (!res) return NULL;
+        unredirect_path(res, PATH_MAX);
+        return res;
+    }
+    return orig_realpath(p, r);
+}
+
 static int stub_getattrlist(const char *p, void *al, void *attr, size_t sz, unsigned long opts) {
-    if (is_jb_path(p)) { errno = ENOENT; return -1; }
-    return orig_getattrlist ? orig_getattrlist(p, al, attr, sz, opts) : -1;
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
+    if (!orig_getattrlist) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_getattrlist(clean, al, attr, sz, opts);
+    return orig_getattrlist(p, al, attr, sz, opts);
 }
+
 static ssize_t stub_getxattr(const char *p, const char *n, void *v, size_t sz, uint32_t pos, int opts) {
-    if (is_jb_path(p)) { errno = ENOATTR; return -1; }
-    return orig_getxattr ? orig_getxattr(p, n, v, sz, pos, opts) : -1;
+    if (is_blocked_path(p)) { errno = ENOATTR; return -1; }
+    if (!orig_getxattr) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_getxattr(clean, n, v, sz, pos, opts);
+    return orig_getxattr(p, n, v, sz, pos, opts);
 }
+
 static ssize_t stub_listxattr(const char *p, char *b, size_t sz, int opts) {
-    if (is_jb_path(p)) { errno = ENOATTR; return -1; }
-    return orig_listxattr ? orig_listxattr(p, b, sz, opts) : -1;
+    if (is_blocked_path(p)) { errno = ENOATTR; return -1; }
+    if (!orig_listxattr) { errno = ENOSYS; return -1; }
+    char clean[2048];
+    if (redirect_path(p, clean, sizeof(clean))) return orig_listxattr(clean, b, sz, opts);
+    return orig_listxattr(p, b, sz, opts);
 }
 
 // ---------- anti-debug stubs ----------
@@ -363,7 +707,7 @@ static int stub_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void
     return r;
 }
 
-static int stub_task_info(task_name_t t, task_flavor_t f, task_info_t i, mach_msg_type_number_t *c) {
+static int stub_task_info(mach_port_t t, task_flavor_t f, task_info_t i, mach_msg_type_number_t *c) {
     if (f == TASK_DYLD_INFO && i) {
         size_t cap = c ? (size_t)*c * sizeof(integer_t) : 0;
         size_t n = sizeof(struct task_dyld_info);
@@ -375,18 +719,11 @@ static int stub_task_info(task_name_t t, task_flavor_t f, task_info_t i, mach_ms
     return orig_task_info ? orig_task_info(t, f, i, c) : KERN_FAILURE;
 }
 
-// Hide jailbreak / hook related variables from getenv.
 static char *stub_getenv(const char *name) {
-    if (name) {
-        if (strncmp(name, "DYLD_", 5) == 0) return NULL;
-        if (strstr(name, "JAIL") || strstr(name, "Jail") || strstr(name, "SUBSTRATE") ||
-            strstr(name, "SUBSTITUTE") || strstr(name, "ELLEKIT") || strstr(name, "FRIDA") ||
-            strstr(name, "JB_") || strcasecmp(name, "jbroot") == 0 || strcasecmp(name, "jbrand") == 0) return NULL;
-    }
+    if (is_hidden_env_name(name)) return NULL;
     return orig_getenv ? orig_getenv(name) : NULL;
 }
 
-// Intercept direct syscall() calls (ptrace deny-attach, traced flag).
 static long stub_syscall(long number, ...) {
     va_list ap;
     va_start(ap, number);
@@ -402,38 +739,92 @@ static long stub_syscall(long number, ...) {
 static pid_t stub_getppid(void) { return 1; }
 static pid_t stub_fork(void) { errno = EPERM; return -1; }
 
+// ---------- network interface hiding ----------
+static int stub_getifaddrs(struct ifaddrs **out) {
+    if (!orig_getifaddrs) { errno = ENOSYS; return -1; }
+    int r = orig_getifaddrs(out);
+    if (r == 0 && out) {
+        for (struct ifaddrs *ifa = *out; ifa; ifa = ifa->ifa_next) {
+            if (ifa->ifa_name && strncmp(ifa->ifa_name, "utun", 4) == 0) {
+                memcpy(ifa->ifa_name, "lo0", 4);
+            }
+        }
+    }
+    return r;
+}
+
 // ---------- hash spoof ----------
-// clean hash values for UnityFramework (from fluorite.zip)
-static const uint8_t g_clean_md5[16] = {
-    0xDB, 0x0C, 0xD0, 0x3F, 0x40, 0x76, 0xA7, 0x6A,
-    0x35, 0xBA, 0x57, 0xF0, 0xBA, 0x42, 0x2A, 0x4C
+// Clean SHA/MD5 digests for the stock 1.135.1 binaries.
+static const uint8_t g_clean_uf_md5[16] = {
+    0x04, 0x1E, 0x94, 0xB7, 0x0D, 0x27, 0xEE, 0xFC,
+    0x7E, 0x18, 0x94, 0xD3, 0x24, 0x05, 0x6D, 0xFB
 };
-static const uint8_t g_clean_sha256[32] = {
-    0x3B, 0x7A, 0xDE, 0x04, 0x34, 0x69, 0xF8, 0xD3,
-    0xD9, 0x23, 0x75, 0x15, 0x77, 0x08, 0x2B, 0xBB,
-    0x6E, 0x06, 0x5A, 0xD2, 0x05, 0xED, 0x53, 0x09,
-    0xA4, 0x53, 0x49, 0x8E, 0xE0, 0x6F, 0xD7, 0xB8
+static const uint8_t g_clean_uf_sha1[20] = {
+    0x9E, 0x2A, 0x84, 0xE7, 0x44, 0x2B, 0x1F, 0xCD,
+    0xAE, 0xDF, 0x8F, 0x46, 0x27, 0x91, 0x8D, 0x04,
+    0xFB, 0x17, 0x7F, 0x55
+};
+static const uint8_t g_clean_uf_sha256[32] = {
+    0xBC, 0x42, 0x85, 0xF3, 0x58, 0xAA, 0x49, 0x51,
+    0x10, 0xCD, 0x67, 0xEC, 0x15, 0x57, 0x70, 0x4F,
+    0xE0, 0x5C, 0x3F, 0xBF, 0xD3, 0x0F, 0x46, 0x06,
+    0x7B, 0x10, 0x32, 0x54, 0xB6, 0x30, 0x3B, 0xE6
+};
+static const uint8_t g_clean_launcher_md5[16] = {
+    0x42, 0xCC, 0x7B, 0xD2, 0x16, 0xEF, 0x49, 0xD9,
+    0x22, 0x2F, 0x65, 0x2F, 0x25, 0x7A, 0xB6, 0x3B
+};
+static const uint8_t g_clean_launcher_sha1[20] = {
+    0x39, 0xA6, 0x11, 0xDD, 0x6E, 0x2E, 0x9D, 0x81,
+    0x7F, 0xE8, 0xA4, 0xE0, 0x3E, 0x0E, 0x9A, 0x2F,
+    0xF8, 0x70, 0x9F, 0xAB
+};
+static const uint8_t g_clean_launcher_sha256[32] = {
+    0x2A, 0x90, 0x05, 0xC4, 0xDE, 0xDC, 0x5E, 0x32,
+    0xAA, 0xEC, 0x09, 0x2F, 0x34, 0x72, 0x04, 0x44,
+    0x04, 0x97, 0xDC, 0x7D, 0x4A, 0xCA, 0x81, 0xB5,
+    0x45, 0x51, 0xCB, 0x86, 0xE3, 0xBA, 0x7A, 0xD1
 };
 
-// Only spoof hashes of the whole UnityFramework image, not small buffers
-// that happen to live in the image.
-static int is_uf_data(const void *data, CC_LONG len) {
-    if (!data) return 0;
-    if ((int64_t)len < 100000000LL || (int64_t)len > 260000000LL) return 0;
+static int is_macho_data(const void *data, CC_LONG len) {
+    if (!data || len < 4) return 0;
     uint32_t magic = 0;
     memcpy(&magic, data, sizeof(magic));
-    if (magic == 0xFEEDFACF || magic == 0xCFFAEDFE) return 1;
-    Dl_info info;
-    if (dladdr(data, &info) && info.dli_fname && strstr(info.dli_fname, "UnityFramework")) return 1;
-    return 0;
+    return magic == 0xFEEDFACF || magic == 0xCFFAEDFE ||
+           magic == 0xFEEDFACE || magic == 0xCEFAEDFE;
+}
+
+static int is_uf_data(const void *data, CC_LONG len) {
+    if ((uint64_t)len < 100000000ULL || (uint64_t)len > 260000000ULL) return 0;
+    return is_macho_data(data, len);
+}
+
+static int is_launcher_data(const void *data, CC_LONG len) {
+    if ((uint64_t)len < 80000ULL || (uint64_t)len > 120000ULL) return 0;
+    return is_macho_data(data, len);
 }
 
 static unsigned char *stub_CC_MD5(const void *data, CC_LONG len, unsigned char *md) {
-    if (is_uf_data(data, len)) { memcpy(md, g_clean_md5, 16); return md; }
+    if (md) {
+        if (is_launcher_data(data, len)) { memcpy(md, g_clean_launcher_md5, 16); return md; }
+        if (is_uf_data(data, len)) { memcpy(md, g_clean_uf_md5, 16); return md; }
+    }
     return orig_CC_MD5 ? orig_CC_MD5(data, len, md) : md;
 }
+
+static unsigned char *stub_CC_SHA1(const void *data, CC_LONG len, unsigned char *md) {
+    if (md) {
+        if (is_launcher_data(data, len)) { memcpy(md, g_clean_launcher_sha1, 20); return md; }
+        if (is_uf_data(data, len)) { memcpy(md, g_clean_uf_sha1, 20); return md; }
+    }
+    return orig_CC_SHA1 ? orig_CC_SHA1(data, len, md) : md;
+}
+
 static unsigned char *stub_CC_SHA256(const void *data, CC_LONG len, unsigned char *md) {
-    if (is_uf_data(data, len)) { memcpy(md, g_clean_sha256, 32); return md; }
+    if (md) {
+        if (is_launcher_data(data, len)) { memcpy(md, g_clean_launcher_sha256, 32); return md; }
+        if (is_uf_data(data, len)) { memcpy(md, g_clean_uf_sha256, 32); return md; }
+    }
     return orig_CC_SHA256 ? orig_CC_SHA256(data, len, md) : md;
 }
 
@@ -444,49 +835,44 @@ static uint32_t stub_dyld_image_count(void) {
     if (n > 0 && self_is_loaded()) return n - 1;
     return n;
 }
+
 static const char *stub_dyld_get_image_name(uint32_t idx) {
     if (!orig_dyld_get_image_name) return NULL;
     uint32_t r = real_index_for_visible(idx);
     return (r == UINT32_MAX) ? NULL : orig_dyld_get_image_name(r);
 }
+
 static const struct mach_header *stub_dyld_get_image_header(uint32_t idx) {
     if (!orig_dyld_get_image_header) return NULL;
     uint32_t r = real_index_for_visible(idx);
     return (r == UINT32_MAX) ? NULL : orig_dyld_get_image_header(r);
 }
+
 static intptr_t stub_dyld_get_image_vmaddr_slide(uint32_t idx) {
     if (!orig_dyld_get_image_vmaddr_slide) return 0;
     uint32_t r = real_index_for_visible(idx);
     return (r == UINT32_MAX) ? 0 : orig_dyld_get_image_vmaddr_slide(r);
 }
+
 static int stub_dladdr(const void *addr, Dl_info *info) {
     if (is_self_addr(addr)) return 0;
     return orig_dladdr ? orig_dladdr(addr, info) : 0;
 }
 
-static int is_hidden_name(const char *p) {
-    if (!p) return 0;
-    if (g_self_path[0] && strcmp(p, g_self_path) == 0) return 1;
-    return strstr(p, "bypass") || strstr(p, "Bypass") || strstr(p, "Fluorite") ||
-           strstr(p, "vesper") || strstr(p, "MSHook") || strstr(p, "Dobby") ||
-           strstr(p, "SubHook") || strstr(p, "Substitute") || strstr(p, "ellekit") ||
-           strstr(p, "libhooker") || strstr(p, "substrate") || strstr(p, "libsubstrate");
-}
-
-// Same hiding as Fluorite: block dlsym/dlopen lookups of hook libraries.
 static void *stub_dlopen(const char *p, int f) {
-    if (is_hidden_name(p)) { errno = ENOENT; return NULL; }
+    if (p && (is_hidden_name(p) || is_artifact_path(p))) { errno = ENOENT; return NULL; }
     return orig_dlopen ? orig_dlopen(p, f) : NULL;
 }
+
 static void *stub_dlsym(void *h, const char *s) {
-    if (s && (strstr(s, "MSHook") || strstr(s, "Dobby") || strstr(s, "SubHook") ||
-              strstr(s, "Substitute") || strstr(s, "bypass") || strstr(s, "Bypass") ||
-              strstr(s, "Fluorite") || strstr(s, "vesper"))) return NULL;
+    if (s && is_hidden_name(s)) return NULL;
     return orig_dlsym ? orig_dlsym(h, s) : NULL;
 }
+
 static void stub_dyld_register_add(void (*cb)(const struct mach_header *, intptr_t)) {
     if (orig_dyld_register_add) orig_dyld_register_add(cb);
 }
+
 static void stub_dyld_register_remove(void (*cb)(const struct mach_header *, intptr_t)) {
     if (orig_dyld_register_remove) orig_dyld_register_remove(cb);
 }
@@ -495,10 +881,12 @@ static kern_return_t stub_vm_read_overwrite(vm_map_read_t t, vm_address_t a, vm_
     if (is_self_addr((const void *)a)) return KERN_FAILURE;
     return orig_vm_read_overwrite ? orig_vm_read_overwrite(t, a, s, d, o) : KERN_FAILURE;
 }
+
 static kern_return_t stub_mach_vm_read_overwrite(vm_map_read_t t, uint64_t a, uint64_t s, uint64_t d, uint64_t *o) {
     if (is_self_addr((const void *)(uintptr_t)a)) return KERN_FAILURE;
     return orig_mach_vm_read_overwrite ? orig_mach_vm_read_overwrite(t, a, s, d, o) : KERN_FAILURE;
 }
+
 static kern_return_t stub_vm_read(vm_map_t t, vm_address_t a, vm_size_t s, vm_offset_t *d, mach_msg_type_number_t *c) {
     if (is_self_addr((const void *)a)) return KERN_FAILURE;
     return orig_vm_read ? orig_vm_read(t, a, s, d, c) : KERN_FAILURE;
@@ -507,6 +895,7 @@ static kern_return_t stub_vm_read(vm_map_t t, vm_address_t a, vm_size_t s, vm_of
 static IMP stub_method_getImplementation(Method m) {
     return orig_method_getImplementation ? orig_method_getImplementation(m) : NULL;
 }
+
 static IMP stub_class_getMethodImplementation(Class c, SEL s) {
     return orig_class_getMethodImplementation ? orig_class_getMethodImplementation(c, s) : NULL;
 }
@@ -528,23 +917,74 @@ static const char **stub_objc_copyImageNames(uint32_t *outCount) {
     return out;
 }
 
+// ---------- Objective-C class hiding ----------
+static Class stub_objc_getClass(const char *name) {
+    Class cls = orig_objc_getClass ? orig_objc_getClass(name) : Nil;
+    return is_self_class(cls) ? Nil : cls;
+}
 
+static Class stub_objc_lookUpClass(const char *name) {
+    Class cls = orig_objc_lookUpClass ? orig_objc_lookUpClass(name) : Nil;
+    return is_self_class(cls) ? Nil : cls;
+}
+
+static Class stub_objc_getMetaClass(const char *name) {
+    Class cls = orig_objc_getMetaClass ? orig_objc_getMetaClass(name) : Nil;
+    return is_self_class(cls) ? Nil : cls;
+}
+
+static int stub_objc_getClassList(Class *buffer, int bufferCount) {
+    if (!orig_objc_getClassList) return 0;
+    int total = orig_objc_getClassList(NULL, 0);
+    if (total <= 0) return 0;
+    Class *all = (Class *)malloc((size_t)total * sizeof(Class));
+    if (!all) return 0;
+    int got = orig_objc_getClassList(all, total);
+    if (got < 0) got = 0;
+    if (got > total) got = total;
+    int visible = 0;
+    if (buffer && bufferCount > 0) {
+        for (int i = 0; i < got && visible < bufferCount; i++) {
+            if (is_self_class(all[i])) continue;
+            buffer[visible++] = all[i];
+        }
+    } else if (!buffer) {
+        for (int i = 0; i < got; i++) {
+            if (!is_self_class(all[i])) visible++;
+        }
+    }
+    free(all);
+    return visible;
+}
+
+static Class *stub_objc_copyClassList(unsigned int *outCount) {
+    if (!orig_objc_copyClassList) { if (outCount) *outCount = 0; return NULL; }
+    unsigned int n = 0;
+    Class *all = orig_objc_copyClassList(&n);
+    if (!all) { if (outCount) *outCount = 0; return NULL; }
+    unsigned int m = 0;
+    for (unsigned int i = 0; i < n; i++) {
+        if (is_self_class(all[i])) continue;
+        all[m++] = all[i];
+    }
+    if (outCount) *outCount = m;
+    return all;
+}
+
+// ---------- code-signature checks ----------
+static int32_t (*orig_SecCodeCheckValidity)(void *, uint32_t, void *) = NULL;
+static int32_t stub_SecCodeCheckValidity(void *code, uint32_t flags, void *req) {
+    (void)code; (void)flags; (void)req;
+    return 0;
+}
+static int32_t (*orig_SecStaticCodeCheckValidity)(void *, uint32_t, void *) = NULL;
+static int32_t stub_SecStaticCodeCheckValidity(void *code, uint32_t flags, void *req) {
+    (void)code; (void)flags; (void)req;
+    return 0;
+}
 
 // ---------- install / re-install ----------
 static pthread_mutex_t g_install_lock = PTHREAD_MUTEX_INITIALIZER;
-
-// Signature validation: repacked apps fail every SecCode check, and that is
-// one of the cheapest "not from the App Store" signals a client can read.
-static OSStatus (*orig_SecCodeCheckValidity)(void *, uint32_t, void *) = NULL;
-static OSStatus stub_SecCodeCheckValidity(void *code, uint32_t flags, void *req) {
-    (void)code; (void)flags; (void)req;
-    return 0;
-}
-static OSStatus (*orig_SecStaticCodeCheckValidity)(void *, uint32_t, void *) = NULL;
-static OSStatus stub_SecStaticCodeCheckValidity(void *code, uint32_t flags, void *req) {
-    (void)code; (void)flags; (void)req;
-    return 0;
-}
 
 static void install_rebinds(void) {
     struct rebinding rebinds[] = {
@@ -576,6 +1016,7 @@ static void install_rebinds(void) {
         { "getattrlist", (void *)stub_getattrlist, (void **)&orig_getattrlist },
         { "getxattr",    (void *)stub_getxattr,    (void **)&orig_getxattr },
         { "listxattr",   (void *)stub_listxattr,   (void **)&orig_listxattr },
+        { "getifaddrs",  (void *)stub_getifaddrs,  (void **)&orig_getifaddrs },
         { "ptrace",      (void *)stub_ptrace,      (void **)&orig_ptrace },
         { "sysctl",      (void *)stub_sysctl,      (void **)&orig_sysctl },
         { "__sysctl",    (void *)stub_sysctl,      (void **)&orig_sysctl },
@@ -585,6 +1026,7 @@ static void install_rebinds(void) {
         { "getppid",     (void *)stub_getppid,     (void **)&orig_getppid },
         { "fork",        (void *)stub_fork,        (void **)&orig_fork },
         { "CC_MD5",      (void *)stub_CC_MD5,      (void **)&orig_CC_MD5 },
+        { "CC_SHA1",     (void *)stub_CC_SHA1,     (void **)&orig_CC_SHA1 },
         { "CC_SHA256",   (void *)stub_CC_SHA256,   (void **)&orig_CC_SHA256 },
         { "_dyld_image_count", (void *)stub_dyld_image_count, (void **)&orig_dyld_image_count },
         { "_dyld_get_image_name", (void *)stub_dyld_get_image_name, (void **)&orig_dyld_get_image_name },
@@ -601,12 +1043,17 @@ static void install_rebinds(void) {
         { "mach_vm_read_overwrite", (void *)stub_mach_vm_read_overwrite, (void **)&orig_mach_vm_read_overwrite },
         { "vm_read",     (void *)stub_vm_read,     (void **)&orig_vm_read },
         { "objc_copyImageNames", (void *)stub_objc_copyImageNames, (void **)&orig_objc_copyImageNames },
+        { "objc_getClassList", (void *)stub_objc_getClassList, (void **)&orig_objc_getClassList },
+        { "objc_copyClassList", (void *)stub_objc_copyClassList, (void **)&orig_objc_copyClassList },
+        { "objc_getClass", (void *)stub_objc_getClass, (void **)&orig_objc_getClass },
+        { "objc_lookUpClass", (void *)stub_objc_lookUpClass, (void **)&orig_objc_lookUpClass },
+        { "objc_getMetaClass", (void *)stub_objc_getMetaClass, (void **)&orig_objc_getMetaClass },
         { "SecCodeCheckValidity", (void *)stub_SecCodeCheckValidity, (void **)&orig_SecCodeCheckValidity },
         { "SecStaticCodeCheckValidity", (void *)stub_SecStaticCodeCheckValidity, (void **)&orig_SecStaticCodeCheckValidity },
     };
     pthread_mutex_lock(&g_install_lock);
-    // Resolve the real functions from libsystem first so a stub can never
-    // call through a NULL (or wrong) saved pointer.
+    // Resolve the real functions first so a stub can never call a NULL or
+    // wrong saved pointer.
     for (size_t i = 0; i < sizeof(rebinds) / sizeof(rebinds[0]); i++) {
         if (rebinds[i].replaced && !*rebinds[i].replaced) {
             void *sym = dlsym(RTLD_DEFAULT, rebinds[i].name);
@@ -618,54 +1065,150 @@ static void install_rebinds(void) {
     pthread_mutex_unlock(&g_install_lock);
 }
 
+// ---------- Objective-C clean-container swizzles ----------
+static IMP replace_method(Class cls, SEL sel, IMP replacement, BOOL is_class_method) {
+    if (!cls) return NULL;
+    Method m = is_class_method ? class_getClassMethod(cls, sel) : class_getInstanceMethod(cls, sel);
+    if (!m) return NULL;
+    IMP current = method_getImplementation(m);
+    if (current == replacement) return NULL;
+    method_setImplementation(m, replacement);
+    return current;
+}
+
+static NSArray *filter_hidden_array(NSArray *items) {
+    if (![items isKindOfClass:[NSArray class]]) return items;
+    NSMutableArray *kept = [NSMutableArray arrayWithCapacity:items.count];
+    for (id item in items) {
+        if ([item isKindOfClass:[NSString class]]) {
+            const char *name = [(NSString *)item UTF8String];
+            if (name && is_hidden_name(name)) continue;
+        }
+        [kept addObject:item];
+    }
+    return [kept copy];
+}
+
+static int path_for_call(NSString *path, char *clean, size_t outlen, int *blocked) {
+    *blocked = 0;
+    if (!path) return 0;
+    const char *p = path.UTF8String;
+    if (!p) return 0;
+    if (is_blocked_path(p)) { *blocked = 1; return 0; }
+    return redirect_path(p, clean, outlen);
+}
+
 static BOOL (*orig_fileExistsAtPath)(id, SEL, NSString *) = NULL;
 static BOOL swz_fileExistsAtPath(id self, SEL _cmd, NSString *path) {
     if (!orig_fileExistsAtPath) return NO;
-    if (path) {
-        char clean[2048];
-        if (redirect_path(path.UTF8String, clean, sizeof(clean)))
-            return orig_fileExistsAtPath(self, _cmd, [NSString stringWithUTF8String:clean]);
+    char clean[2048];
+    int blocked = 0;
+    if (path_for_call(path, clean, sizeof(clean), &blocked)) {
+        NSString *mapped = [NSString stringWithUTF8String:clean];
+        return mapped ? orig_fileExistsAtPath(self, _cmd, mapped) : NO;
     }
+    if (blocked) return NO;
     return orig_fileExistsAtPath(self, _cmd, path);
+}
+
+static BOOL (*orig_fileExistsAtPathIsDir)(id, SEL, NSString *, BOOL *) = NULL;
+static BOOL swz_fileExistsAtPathIsDir(id self, SEL _cmd, NSString *path, BOOL *is_dir) {
+    if (!orig_fileExistsAtPathIsDir) return NO;
+    char clean[2048];
+    int blocked = 0;
+    if (path_for_call(path, clean, sizeof(clean), &blocked)) {
+        NSString *mapped = [NSString stringWithUTF8String:clean];
+        return mapped ? orig_fileExistsAtPathIsDir(self, _cmd, mapped, is_dir) : NO;
+    }
+    if (blocked) {
+        if (is_dir) *is_dir = NO;
+        return NO;
+    }
+    return orig_fileExistsAtPathIsDir(self, _cmd, path, is_dir);
+}
+
+static NSArray *(*orig_contentsOfDirectoryAtPath)(id, SEL, NSString *, NSError **) = NULL;
+static NSArray *swz_contentsOfDirectoryAtPath(id self, SEL _cmd, NSString *path, NSError **error) {
+    if (!orig_contentsOfDirectoryAtPath) return nil;
+    char clean[2048];
+    int blocked = 0;
+    NSArray *result = nil;
+    if (path_for_call(path, clean, sizeof(clean), &blocked)) {
+        NSString *mapped = [NSString stringWithUTF8String:clean];
+        if (!mapped) return nil;
+        result = orig_contentsOfDirectoryAtPath(self, _cmd, mapped, error);
+    } else if (!blocked) {
+        result = orig_contentsOfDirectoryAtPath(self, _cmd, path, error);
+    }
+    return filter_hidden_array(result);
 }
 
 static NSData *(*orig_dataWithContentsOfFile)(id, SEL, NSString *) = NULL;
 static NSData *swz_dataWithContentsOfFile(id self, SEL _cmd, NSString *path) {
     if (!orig_dataWithContentsOfFile) return nil;
-    if (path) {
-        char clean[2048];
-        if (redirect_path(path.UTF8String, clean, sizeof(clean)))
-            return orig_dataWithContentsOfFile(self, _cmd, [NSString stringWithUTF8String:clean]);
+    char clean[2048];
+    int blocked = 0;
+    if (path_for_call(path, clean, sizeof(clean), &blocked)) {
+        NSString *mapped = [NSString stringWithUTF8String:clean];
+        return mapped ? orig_dataWithContentsOfFile(self, _cmd, mapped) : nil;
     }
+    if (blocked) return nil;
     return orig_dataWithContentsOfFile(self, _cmd, path);
+}
+
+static NSData *(*orig_dataWithContentsOfFileOptions)(id, SEL, NSString *, NSDataReadingOptions, NSError **) = NULL;
+static NSData *swz_dataWithContentsOfFileOptions(id self, SEL _cmd, NSString *path,
+                                                 NSDataReadingOptions options, NSError **error) {
+    if (!orig_dataWithContentsOfFileOptions) return nil;
+    char clean[2048];
+    int blocked = 0;
+    if (path_for_call(path, clean, sizeof(clean), &blocked)) {
+        NSString *mapped = [NSString stringWithUTF8String:clean];
+        return mapped ? orig_dataWithContentsOfFileOptions(self, _cmd, mapped, options, error) : nil;
+    }
+    if (blocked) return nil;
+    return orig_dataWithContentsOfFileOptions(self, _cmd, path, options, error);
+}
+
+static NSDictionary *(*orig_processInfoEnvironment)(id, SEL) = NULL;
+static NSDictionary *swz_processInfoEnvironment(id self, SEL _cmd) {
+    if (!orig_processInfoEnvironment) return nil;
+    NSDictionary *env = orig_processInfoEnvironment(self, _cmd);
+    if (![env isKindOfClass:[NSDictionary class]]) return env;
+    NSMutableDictionary *filtered = [env mutableCopy];
+    for (id key in [filtered allKeys]) {
+        if (![key isKindOfClass:[NSString class]]) continue;
+        const char *name = [(NSString *)key UTF8String];
+        if (name && is_hidden_env_name(name)) [filtered removeObjectForKey:key];
+    }
+    return [filtered copy];
 }
 
 static void install_clean_swizzles(void) {
     Class fm = [NSFileManager class];
-    if (fm) {
-        Method m = class_getInstanceMethod(fm, @selector(fileExistsAtPath:));
-        if (m) {
-            orig_fileExistsAtPath = (BOOL (*)(id, SEL, NSString *))method_getImplementation(m);
-            method_setImplementation(m, (IMP)swz_fileExistsAtPath);
-        }
-    }
+    IMP prev = NULL;
+    prev = replace_method(fm, @selector(fileExistsAtPath:), (IMP)swz_fileExistsAtPath, NO);
+    if (prev && !orig_fileExistsAtPath) orig_fileExistsAtPath = (BOOL (*)(id, SEL, NSString *))prev;
+    prev = replace_method(fm, @selector(fileExistsAtPath:isDirectory:), (IMP)swz_fileExistsAtPathIsDir, NO);
+    if (prev && !orig_fileExistsAtPathIsDir) orig_fileExistsAtPathIsDir = (BOOL (*)(id, SEL, NSString *, BOOL *))prev;
+    prev = replace_method(fm, @selector(contentsOfDirectoryAtPath:error:), (IMP)swz_contentsOfDirectoryAtPath, NO);
+    if (prev && !orig_contentsOfDirectoryAtPath) orig_contentsOfDirectoryAtPath = (NSArray *(*)(id, SEL, NSString *, NSError **))prev;
+
     Class nd = [NSData class];
-    if (nd) {
-        Method m = class_getClassMethod(nd, @selector(dataWithContentsOfFile:));
-        if (m) {
-            orig_dataWithContentsOfFile = (NSData *(*)(id, SEL, NSString *))method_getImplementation(m);
-            method_setImplementation(m, (IMP)swz_dataWithContentsOfFile);
-        }
-    }
+    prev = replace_method(nd, @selector(dataWithContentsOfFile:), (IMP)swz_dataWithContentsOfFile, YES);
+    if (prev && !orig_dataWithContentsOfFile) orig_dataWithContentsOfFile = (NSData *(*)(id, SEL, NSString *))prev;
+    prev = replace_method(nd, @selector(dataWithContentsOfFile:options:error:), (IMP)swz_dataWithContentsOfFileOptions, YES);
+    if (prev && !orig_dataWithContentsOfFileOptions) orig_dataWithContentsOfFileOptions = (NSData *(*)(id, SEL, NSString *, NSDataReadingOptions, NSError **))prev;
+
+    Class pi = [NSProcessInfo class];
+    prev = replace_method(pi, @selector(environment), (IMP)swz_processInfoEnvironment, NO);
+    if (prev && !orig_processInfoEnvironment) orig_processInfoEnvironment = (NSDictionary *(*)(id, SEL))prev;
 }
 
-// UnityFramework is loaded with dlopen after this dylib's constructor runs.
-// Poll from a background thread (safer than rebinding inside dyld's
-// image-added callback, which runs with the dyld lock held).
+// UnityFramework loads after this dylib's constructor. Poll for it, install
+// the inline protocol gates first, then rebind its imports.
 static void *rebind_retry_thread(void *arg) {
     (void)arg;
-    // Wait for UnityFramework to be mapped, then give its initializers time to
-    // finish before we patch its imports (patching during dyld init can crash).
     for (int i = 0; i < 150; i++) {
         usleep(100 * 1000);
         cache_self_image();
@@ -673,10 +1216,11 @@ static void *rebind_retry_thread(void *arg) {
         int found = 0;
         for (uint32_t j = 0; j < n; j++) {
             const char *nm = _dyld_get_image_name(j);
-            if (nm && strstr(nm, "UnityFramework")) { found = 1; break; }
+            if (nm && strstr(nm, "UnityFramework.framework/UnityFramework")) { found = 1; break; }
         }
         if (found) {
             usleep(500 * 1000);
+            ff_gates_install();
             install_rebinds();
             return NULL;
         }
@@ -684,10 +1228,11 @@ static void *rebind_retry_thread(void *arg) {
     return NULL;
 }
 
-void newbypass_install(void) {
+void bsr_runtime_init(void) {
     static int once = 0;
     if (once) return;
     once = 1;
+    strings_init();
     cache_self_image();
     cache_clean_paths();
     install_clean_swizzles();

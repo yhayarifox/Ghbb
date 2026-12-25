@@ -11,7 +11,7 @@
 // Without extern "C" the C++ caller looks for mangled names
 // (__Z4hook...) that do not exist; dyld leaves the slot NULL and the
 // call jumps to address 0 during -loadView.
-#define HOOK_EXPORT __attribute__((visibility("default")))
+#define HOOK_EXPORT __attribute__((visibility("hidden")))
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,11 +32,9 @@ HOOK_EXPORT extern bool hook_init(void);
 HOOK_EXPORT extern bool hook_is_hooked(void *address);
 HOOK_EXPORT extern void* get_original_function(void *address);
 
-// Path redirection helpers (defined in hook.c)
+// Path redirection helper (defined in hook.c); globals g_bundle_path and
+// g_clean_prefix live beside it and are filled by new_bypass.m.
 extern bool redirect_to_clean_c(const char *path, char *out, size_t outlen);
-extern bool is_suspicious(const char *p);
-extern bool is_ufw_path(const char *p);
-extern bool is_game_bundle_path(const char *p);
 
 #ifdef __cplusplus
 }

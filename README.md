@@ -54,13 +54,15 @@ uploads the IPA as an artifact.
 
 ## Signing
 
-The builder strips the stale `LC_CODE_SIGNATURE`, injects
-`LC_LOAD_DYLIB @rpath/Monite.dylib`, re-signs **every** Mach-O in the bundle
-with the game's own entitlements plus `get-task-allow`,
-`dynamic-codesigning` and `com.apple.private.cs.debugger`, then verifies the
-CodeDirectory page hashes. A mismatched page is the `cs_invalid_page` SIGBUS
-that killed the earlier TrollFools builds (BUG-008); the build now fails
-instead of shipping that.
+The builder injects `LC_LOAD_DYLIB @rpath/libFFRuntime.dylib` into the clean
+`FreeFire` launcher, copies the payload to `Frameworks/libFFRuntime.dylib`,
+stages a pristine copy of the bundle at `FreeFire.app/.cache/FreeFire.app`,
+strips stale `_CodeSignature` directories outside the clean copy, and re-signs
+every touched Mach-O with `ldid` using the launcher's original `ldid -e`
+entitlements only. No debug/overlay entitlements and no fake `_MASReceipt` /
+`SC_Info` files are added; the clean copy is left byte-identical. The verifier
+checks CodeDirectory page hashes, so a mismatched page fails the build instead
+of shipping the `cs_invalid_page` SIGBUS from BUG-008.
 
 ## Rebuild / ship a new build
 

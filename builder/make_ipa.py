@@ -7,12 +7,12 @@ Pipeline:
      that reads it is not shipped in the current payload),
   3. copy the payload dylib into Frameworks/,
   4. add LC_LOAD_DYLIB to the launcher and strip its (now stale) signature,
-  5. re-sign every Mach-O with ldid, merging our entitlements into the launcher,
+  5. re-sign every Mach-O with ldid, keeping the launcher's original
+     entitlements only (no debug/overlay entitlements),
   6. repack and verify.
 """
 import argparse
 import os
-import plistlib
 import shutil
 import stat
 import struct
@@ -27,14 +27,7 @@ LAUNCHER = 'Payload/FreeFire.app/FreeFire'
 APP_DIR = 'Payload/FreeFire.app'
 MH_MAGIC_64 = 0xFEEDFACF
 MH_CIGAM_64 = 0xCFFAEDFE
-
-ENTITLEMENT_OVERLAY = {
-    'get-task-allow': True,
-    'dynamic-codesigning': True,
-    'com.apple.private.cs.debugger': True,
-    'platform-application': True,
-    'task_for_pid-allow': True,
-}
+CLEAN_CONTAINER_REL = os.path.join('.cache', 'FreeFire.app')
 
 
 def extract(ipa, dest):
@@ -110,61 +103,22 @@ def ldid_sign(ldid, target, entitlements=None):
     subprocess.run(args, check=True)
 
 
-def augment_entitlements(xml):
-    try:
-        plist = plistlib.loads(xml.encode()) if xml.strip() else {}
-    except Exception:
-        plist = {}
-    if not isinstance(plist, dict):
-        plist = {}
-    for key, value in ENTITLEMENT_OVERLAY.items():
-        plist.setdefault(key, value)
-    return plistlib.dumps(plist)
+def is_within(path, root):
+    return path == root or path.startswith(root + os.sep)
 
 
-def store_camouflage(app_dir):
-    # An App Store install carries _MASReceipt/receipt and FairPlay SC_Info;
-    # a repacked IPA carries neither, which is the cheapest "not from the
-    # App Store" signal a client can read.
-    receipt = bytes.fromhex('3082') + b'\x01\x00' + b'\x02\x01\x01' + b'\x30\x00'
-    sinf = bytes.fromhex('0badf00d') + b'\x00' * 12
-    targets = [app_dir]
-    clean = os.path.join(app_dir, 'vesper', 'FreeFire.app')
-    if os.path.isdir(clean):
-        targets.append(clean)
-    for root in targets:
-        os.makedirs(os.path.join(root, '_MASReceipt'), exist_ok=True)
-        with open(os.path.join(root, '_MASReceipt', 'receipt'), 'wb') as handle:
-            handle.write(receipt)
-        exe = 'FreeFire'
-        info = os.path.join(root, 'Info.plist')
-        try:
-            with open(info, 'rb') as handle:
-                exe = plistlib.load(handle).get('CFBundleExecutable', exe)
-        except Exception:
-            pass
-        for name, base in ((exe, root),
-                           ('UnityFramework', os.path.join(root, 'Frameworks',
-                                                          'UnityFramework.framework'))):
-            if not os.path.isdir(base):
-                continue
-            os.makedirs(os.path.join(base, 'SC_Info'), exist_ok=True)
-            with open(os.path.join(base, 'SC_Info', name + '.sinf'), 'wb') as handle:
-                handle.write(sinf)
-    print('[build] store camouflage: _MASReceipt + SC_Info')
-
-
-def sign_tree(app_dir, ldid, launcher_entitlements):
+def sign_tree(app_dir, ldid, launcher_entitlements, skip_dir=None):
     signed = 0
+    launcher_path = os.path.join(app_dir, 'FreeFire')
     for root, dirs, files in os.walk(app_dir):
-        if '/vesper/' in root or root.endswith('/vesper'):
+        if skip_dir and is_within(root, skip_dir):
             dirs[:] = []
             continue
         for name in files:
             path = os.path.join(root, name)
             if os.path.islink(path) or not is_macho(path):
                 continue
-            ent = launcher_entitlements if path.endswith('/FreeFire.app/FreeFire') else None
+            ent = launcher_entitlements if path == launcher_path else None
             ldid_sign(ldid, path, ent)
             signed += 1
     return signed
@@ -203,9 +157,7 @@ def main():
     parser.add_argument('--no-snapshot', action='store_true',
                         help='skip the pristine-bundle snapshot (no path redirect)')
     parser.add_argument('--clean-copy', action='store_true',
-                        help='ship a pristine bundle copy at <bundle>/vesper/FreeFire.app')
-    parser.add_argument('--store-camouflage', action='store_true',
-                        help='add _MASReceipt/receipt and SC_Info/*.sinf to both bundles')
+                        help='ship a pristine bundle copy at <bundle>/.cache/FreeFire.app')
     parser.add_argument('--skip-sign', action='store_true')
     parser.add_argument('--keep-work', action='store_true')
     args = parser.parse_args()
@@ -238,15 +190,12 @@ def main():
     else:
         print('[build] snapshot skipped (--no-snapshot)')
 
-    if args.clean_copy:
-        clean_root = os.path.join(app_dir, 'vesper', 'FreeFire.app')
+    clean_root = os.path.join(app_dir, CLEAN_CONTAINER_REL) if args.clean_copy else None
+    if clean_root:
         os.makedirs(os.path.dirname(clean_root), exist_ok=True)
         shutil.copytree(app_dir, clean_root, symlinks=True,
-                        ignore=shutil.ignore_patterns('vesper'))
-        print('[build] clean copy -> vesper/FreeFire.app')
-
-    if args.store_camouflage:
-        store_camouflage(app_dir)
+                        ignore=shutil.ignore_patterns('.cache'))
+        print('[build] clean copy -> .cache/FreeFire.app')
 
     frameworks = os.path.join(app_dir, 'Frameworks')
     os.makedirs(frameworks, exist_ok=True)
@@ -259,7 +208,7 @@ def main():
     print(f'[build] launcher patched: {injected}')
 
     for root, dirs, _ in os.walk(app_dir):
-        if '/vesper/' in root or root.endswith('/vesper'):
+        if clean_root and is_within(root, clean_root):
             dirs[:] = []
             continue
         for name in list(dirs):
@@ -268,12 +217,20 @@ def main():
                 dirs.remove(name)
 
     if not args.skip_sign:
-        plist = augment_entitlements(entitlements_xml)
-        ent_path = os.path.join(work, 'launcher-entitlements.plist')
-        with open(ent_path, 'wb') as handle:
-            handle.write(plist)
-        signed = sign_tree(app_dir, args.ldid, ent_path)
+        ent_path = None
+        clean_entitlements = entitlements_xml.replace('\x00', '').strip()
+        if clean_entitlements:
+            ent_path = os.path.join(work, 'launcher-entitlements.plist')
+            with open(ent_path, 'w', encoding='utf-8', newline='\n') as handle:
+                handle.write(clean_entitlements)
+            print('[build] launcher entitlements: original only '
+                  f'({len(clean_entitlements)} bytes)')
+        else:
+            print('[build] launcher entitlements: none')
+        signed = sign_tree(app_dir, args.ldid, ent_path, skip_dir=clean_root)
         print(f'[build] signed {signed} Mach-O files')
+        if ent_path and os.path.exists(ent_path):
+            os.remove(ent_path)
         ok, detail = machotool.check_signature(launcher)
         print(f'[build] launcher signature: {ok} ({detail})')
         ok_dylib, detail_dylib = machotool.check_signature(

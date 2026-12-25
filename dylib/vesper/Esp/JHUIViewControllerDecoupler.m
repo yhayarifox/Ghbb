@@ -60,7 +60,8 @@
 
 @implementation UIViewController (JHUIViewControllerDecoupler)
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key{
-    NSLog(@"[<%@ %p> %s]: this class is not key value coding-compliant for the key: %@",NSStringFromClass([self class]),self,__FUNCTION__,key);
+    (void)value;
+    (void)key;
 }
 @end
 

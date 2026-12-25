@@ -582,3 +582,69 @@ Consequences for the product:
 5. App Attest (`GinClientVerifyAppAttestReq`) is verified by the server against
    Apple. Nothing on-device can forge it. That is the path that ends in a ban,
    and it is why a flagged account stays flagged.
+
+---
+
+## BUG-025 — the 1.135.1 build still carried the payload's name, logs and store fakes
+
+Manifest: the shipped IPA was identifiable from three directions at once —
+stale/forged metadata, plaintext payload markers, and the absence of any
+block on the FFANTI report path.
+
+Evidence:
+1. `builder/make_ipa.py` appended `get-task-allow`, `dynamic-codesigning`,
+   `com.apple.private.cs.debugger`, `platform-application` and
+   `task_for_pid-allow` to the launcher entitlements, and wrote a truncated
+   fake `_MASReceipt/receipt` plus 16-byte `SC_Info/*.sinf` files. Both are
+   exact-match flags, not camouflage.
+2. The clean container lived at `FreeFire.app/vesper/FreeFire.app`; the string
+   `vesper` was itself part of the old bypass check set.
+3. The payload was named `BlackSword.dylib` and linked as
+   `@rpath/BlackSword.dylib`; `new_bypass.m` held every path/name as a
+   plaintext literal, `fishhook.c` wrote a `[fishhook]` line to stderr for
+   every rebind, `LoadView.mm` had six `NSLog(@"[bs] ...")` lines and the
+   ObjC symbols `newbypass_install` / `vesper_toggle_menu` /
+   `vesper_handleTripleTap:` were default-visible.
+4. No gate existed for `EProtocol.Proto.FFANTI` (29) in
+   `SendMessageToLobby` (0x16275DC), `SendMessageToChatChannel`
+   (0x1629A60) or `ServiceConnectionHandler.Send` (0x1627CEC), for
+   `GOPKBMJCLPL.RUDP_SEND_FFANTIHACKINFO` (431) /
+   `RUDP_SEND_FFANTIHACKINFOEXT` (453) in `MatchGameClient.Send`
+   (0x71C54D8), or for the void consumers `OnMsgFFAnti` (0x15D0F40),
+   `FILJLLNLBLD` (0x21F970C), `HFNKPKPCCHL` (0x210E0C4).
+
+Root cause: the older build added detection surface faster than the verifier
+covered it; the verifier only checked that the payload was present and signed,
+never that the launcher kept its original entitlements or that the clean copy
+was pristine and marker-free.
+
+Fix:
+- `builder/make_ipa.py`: entitlement overlay removed; launcher is signed with
+  the original `ldid -e` XML only. Fake `_MASReceipt`/`SC_Info` removed.
+  Clean copy created at `<bundle>/.cache/FreeFire.app` before the payload is
+  copied or any `_CodeSignature` is removed, and is excluded from stripping
+  and re-signing.
+- Payload ships as `Frameworks/libFFRuntime.dylib` with
+  `LC_ID_DYLIB @rpath/libFFRuntime.dylib`; CI artifact keeps the internal
+  `BlackSword.dylib` name.
+- `new_bypass.m`: path/name literals moved to eight XOR-encoded arrays
+  (key 0xA7) decoded once in `bsr_runtime_init`; all debug output removed from
+  the payload path; `newbypass_install` renamed `bsr_runtime_init`, menu
+  helpers renamed `bs_*`; `HOOK_EXPORT` is hidden.
+- `hook/ff_gates.c`: seven inline arm64 gates installed after UnityFramework
+  is found; each site's first four words are compared with the clean 1.135.1
+  constants before hooking, and the pass path replays those words then branches
+  to `site + 16`. FFANTI sends return `true`, FFANTI message IDs 431/453
+  return `true`, and the three void consumers return immediately.
+- `builder/verify_ipa.py`: added clean-container hash/pristine/no-payload/
+  non-recursive checks, no-legacy-entry and no-fake-store-metadata checks,
+  original-entitlement and no-debug-entitlement checks, payload min-iOS check,
+  and deep signature checks for launcher, payload and UnityFramework.
+
+Status: FIXED-UNVERIFIED (compiles and verifies through the GitHub Actions
+`build-ff-ipa.yml` run; no iOS device is available to confirm runtime stealth
+or that the inline gates survive code-signing page protection).
+
+Lesson: fake store files and debug entitlements are signatures, not cover.
+Keep identifiers out of the binary's plaintext, keep the clean copy pristine,
+and close the report path at the protocol boundary.

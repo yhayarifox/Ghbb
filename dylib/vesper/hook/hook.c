@@ -10,7 +10,7 @@
 #import <sys/mman.h>
 #import <errno.h>
 
-// Path redirection helpers kept for the legacy helpers below.
+// Path redirection state: filled once by new_bypass.m.
 char g_bundle_path[1024] = {0};
 char g_clean_prefix[1024] = {0};
 
@@ -25,22 +25,6 @@ bool redirect_to_clean_c(const char *path, char *out, size_t outlen) {
     strcpy(out + prefix_len, g_clean_prefix);
     strcat(out, hit + strlen(g_bundle_path));
     return true;
-}
-
-bool is_game_bundle_path(const char *p) {
-    if (!p || !g_bundle_path[0]) return false;
-    return strstr(p, g_bundle_path) && !strstr(p, "vesper/");
-}
-
-bool is_suspicious(const char *p) {
-    if (!p) return false;
-    return strstr(p, "vesper") || strstr(p, "bypass") ||
-           strstr(p, "FreeFireCheat") || strstr(p, ".bypass.tmp");
-}
-
-bool is_ufw_path(const char *p) {
-    if (!p) return false;
-    return strstr(p, "UnityFramework.framework/UnityFramework") && !strstr(p, "vesper/");
 }
 
 static hook_t hooks[MAX_HOOKS];

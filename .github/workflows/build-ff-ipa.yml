@@ -94,16 +94,21 @@ jobs:
           python3 builder/make_ipa.py \
             --ipa clean.ipa \
             --dylib build-input/BlackSword.dylib \
-            --payload-name BlackSword.dylib \
+            --payload-name libFFRuntime.dylib \
             --clean-copy \
-            --store-camouflage \
             --out FreeFire-BlackSword-1.135.1.ipa \
             --ldid "$(command -v ldid)" 2>&1 | tee assemble.log
 
       - name: Verify IPA
         run: |
           set -euo pipefail
-          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa --deep --clean-copy --payload-name BlackSword.dylib | tee verify.log
+          python3 builder/verify_ipa.py FreeFire-BlackSword-1.135.1.ipa --deep --clean-copy --payload-name libFFRuntime.dylib | tee verify.log
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          sha256sum FreeFire-BlackSword-1.135.1.ipa | tee checksums.txt
+          stat -c '%n %s bytes' FreeFire-BlackSword-1.135.1.ipa | tee -a checksums.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -112,6 +117,7 @@ jobs:
           path: |
             assemble.log
             verify.log
+            checksums.txt
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4

@@ -11,7 +11,7 @@ BlackSword_FILES = new_bypass.m fishhook.c ImGuiDrawView.mm \
     Esp/JHDragView.m Esp/JHPP.m Esp/LoadView.mm \
     IMGUI/imgui.cpp IMGUI/imgui_draw.cpp IMGUI/imgui_tables.cpp \
     IMGUI/imgui_widgets.cpp IMGUI/imgui_impl_metal.mm \
-    hook/hook.c hook/mach_excServer.c
+    hook/hook.c hook/ff_gates.c hook/mach_excServer.c
 
 BlackSword_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR) \
     -Wno-deprecated-declarations -Wno-unused-variable -Wno-unused-value \
@@ -23,7 +23,7 @@ BlackSword_FRAMEWORKS = UIKit Foundation Security QuartzCore CoreGraphics CoreTe
     AVFoundation Accelerate GLKit SystemConfiguration GameController Metal MetalKit OpenGLES
 
 BlackSword_LDFLAGS = JRMemory.framework/JRMemory -lc++ -lz \
-    -Wl,-undefined,dynamic_lookup -Wl,-install_name,@rpath/BlackSword.dylib
+    -Wl,-undefined,dynamic_lookup -Wl,-install_name,@rpath/libFFRuntime.dylib
 
 ADDITIONAL_CFLAGS = -fvisibility=hidden -Wno-error
 

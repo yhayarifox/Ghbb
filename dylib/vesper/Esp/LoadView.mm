@@ -8,7 +8,7 @@
 static BOOL g_menuVisible = NO;
 
 static void bs_set_menu(BOOL open);
-static void vesper_toggle_menu(void) { bs_set_menu(!g_menuVisible); }
+static void bs_toggle_menu(void) { bs_set_menu(!g_menuVisible); }
 
 @interface MenuLoad()
 @property (nonatomic, strong) ImGuiDrawView *vna;
@@ -76,7 +76,6 @@ static UIView *bs_overlay_host(void) {
     g_overlay.rootViewController = root;
     g_overlay.hidden = NO;
 
-    NSLog(@"[bs] overlay window %@ level=%.0f", g_overlay, g_overlay.windowLevel);
     return root.view;
 }
 
@@ -100,7 +99,7 @@ static void bs_send_event(id self, SEL _cmd, UIEvent *event) {
                    CACurrentMediaTime() - g_three_start < 0.6) {
             g_three_start = 0;
             g_three_touches = 0;
-            dispatch_async(dispatch_get_main_queue(), ^{ vesper_toggle_menu(); });
+            dispatch_async(dispatch_get_main_queue(), ^{ bs_toggle_menu(); });
         }
     }
     if (orig_sendEvent) orig_sendEvent(self, _cmd, event);
@@ -114,7 +113,6 @@ static void bs_install_three_finger_tap(void) {
     if (!m) return;
     orig_sendEvent = (void (*)(id, SEL, UIEvent *))method_getImplementation(m);
     method_setImplementation(m, (IMP)bs_send_event);
-    NSLog(@"[bs] three finger tap installed");
 }
 
 #pragma mark - menu host
@@ -153,14 +151,14 @@ static void didFinishLaunching(CFNotificationCenterRef center, void *observer, C
             extraInfo = [MenuLoad new];
             [extraInfo initTapGes];
         } @catch (NSException *e) {
-            NSLog(@"[bs] initTapGes exception: %@ | %@", e.name, e.reason);
+            (void)e;
         }
     });
 }
 
 __attribute__((constructor)) static void initialize()
 {
-    newbypass_install();
+    bsr_runtime_init();
     bs_install_three_finger_tap();
     CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), NULL, &didFinishLaunching, (CFStringRef)UIApplicationDidFinishLaunchingNotification, NULL, CFNotificationSuspensionBehaviorDrop);
 }
@@ -171,7 +169,7 @@ __attribute__((constructor)) static void initialize()
     if (!host) {
         // Scene not connected yet: retry until UIKit hands us one.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-            @try { [self initTapGes]; } @catch (NSException *e) { NSLog(@"[bs] retry exception: %@", e.reason); }
+            @try { [self initTapGes]; } @catch (NSException *e) { (void)e; }
         });
         return;
     }
@@ -204,13 +202,11 @@ __attribute__((constructor)) static void initialize()
     VisibleMenuButton.layer.borderColor = [[UIColor colorWithWhite:1.0 alpha:0.35] CGColor];
     [VisibleMenuButton setBackgroundImage:menuIconImage forState:UIControlStateNormal];
     if (VisibleMenuButton.superview != host) [host addSubview:VisibleMenuButton];
-
-    NSLog(@"[bs] menu host ready host=%@ icon=%@", host, VisibleMenuButton);
 }
 
 -(void)showMenu:(UITapGestureRecognizer *)tapGestureRecognizer {
     if (tapGestureRecognizer.state == UIGestureRecognizerStateEnded) {
-        vesper_toggle_menu();
+        bs_toggle_menu();
     }
 }
 
@@ -231,9 +227,9 @@ __attribute__((constructor)) static void initialize()
     VisibleMenuButton.frame = button.frame;
 }
 
-- (void)vesper_handleTripleTap:(UITapGestureRecognizer *)g {
+- (void)bs_handleTripleTap:(UITapGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateEnded) {
-        vesper_toggle_menu();
+        bs_toggle_menu();
     }
 }
 @end
@@ -242,5 +238,4 @@ static void bs_set_menu(BOOL open) {
     g_menuVisible = open;
     [ImGuiDrawView showChange:open];
     [[extraInfo GetImGuiView].view setUserInteractionEnabled:open];
-    NSLog(@"[bs] menu -> %d", open);
 }

@@ -94,3 +94,46 @@ Paths containing `vesper/` are never redirected, so the copy is not recursive.
   37 were verified as exact function starts. A game update needs a re-verify.
 - A jailbroken device that already has `CydiaSubstrate` in the game process is
   out of scope: this product targets a clean device plus a signed IPA.
+
+
+---
+
+## Addendum 2026-12-25 — hardening pass (supersedes parts of sections 2–4)
+
+Historical entries above stay as written. Current state of the shipping
+1.135.1 build after BUG-025:
+
+- **Payload name**: `Frameworks/libFFRuntime.dylib`, `LC_ID_DYLIB
+  @rpath/libFFRuntime.dylib`; the launcher links `@rpath/libFFRuntime.dylib`.
+  The CI artifact name `BlackSword.dylib` is internal only.
+- **Clean container**: `FreeFire.app/.cache/FreeFire.app`, copied before the
+  payload is added and before `_CodeSignature` is stripped; skipped by
+  stripping and signing so launcher, UnityFramework and CodeResources stay
+  byte-identical to the clean 1.135.1 input (SHA-256 verified in CI).
+- **No fake store metadata**: `_MASReceipt` and `SC_Info` are not created.
+  **No entitlement overlay**: the launcher is signed with its original
+  `ldid -e` entitlements only (no `get-task-allow`, `dynamic-codesigning`,
+  `platform-application`, `task_for_pid-allow`, `com.apple.private.cs.debugger`).
+- **Runtime string hygiene**: path/name strings in `new_bypass.m` are XOR-
+  encoded (key 0xA7) and decoded once at init; all payload debug logging is
+  removed; exported symbols are hidden and renamed `bsr_runtime_init` / `bs_*`.
+- **Clean reads**: filesystem wrappers redirect read-only access under the
+  live bundle to the clean copy (no fallback), block jailbreak/artifact paths
+  fail-closed, hide the payload from dyld, ObjC runtime enumerations, env and
+  network interfaces, spoof the two clean binary digests, and return success
+  from `SecCodeCheckValidity`.
+- **Protocol gates** (`hook/ff_gates.c`): FFANTI (29) sends from
+  `SendMessageToLobby`, `SendMessageToChatChannel` and
+  `ServiceConnectionHandler.Send` return `true`; `MatchGameClient.Send`
+  returns `true` for message IDs 431 and 453; `OnMsgFFAnti`, `FILJLLNLBLD`
+  and `HFNKPKPCCHL` are neutralised. Each site is prologue-verified against
+  the clean UnityFramework before hooking; if `vm_protect` fails the gates
+  skip and the rest of the payload still runs.
+- **Verifier**: `verify_ipa.py --deep --clean-copy --payload-name
+  libFFRuntime.dylib` now checks clean-copy hashes/pristineness, no legacy
+  names, no fake store metadata, original vs debug entitlements, signatures
+  for launcher/payload/UnityFramework, and payload min iOS.
+
+Status: FIXED-UNVERIFIED on device. App Attest and server-side attestation
+remain out of scope for on-device masking; the stealth improvement is not
+device-measured.
