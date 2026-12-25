@@ -1118,3 +1118,11 @@ Status: FIXED-UNVERIFIED (CI and device pending).
 Lesson: a fishhook replacement for a variadic libc function on arm64 must be
 variadic itself, and its saved original must be typed variadic so the
 forwarded call puts arguments in the stack slots the real function reads.
+
+Build record: commit `32c59a3` on `feat/injector-scaffold`; CI run
+`51819334206` green (payload job 1m36s, IPA job 1m51s); no warnings from
+`new_bypass.m`; `verify_ipa.py --deep --clean-copy --payload-name
+libFFRuntime.dylib` 29/29; undefined symbols system libraries only.
+Release `fixed-1.135.1-bug033` asset `FreeFire-BlackSword-1.135.1.ipa`,
+size 626146470 bytes, sha256
+`edb04e4a5945a9227b7db8a8e8f9988d13a77e709d259233709dccbdaec288fe`.
