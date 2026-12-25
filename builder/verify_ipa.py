@@ -15,6 +15,14 @@ APP = 'Payload/FreeFire.app'
 CLEAN_APP = f'{APP}/.cache/FreeFire.app'
 CLEAN_LAUNCHER_SHA256 = '2a9005c4dedc5e32aaec092f347204440497dc7d4aca81b54551cb86e3ba7ad1'
 CLEAN_UF_SHA256 = 'bc4285f358aa495110cd67ec1557704fe05c3fbfd30f46067b103254b6303be6'
+CLEAN_DATADOME_SHA256 = '3d339d31359d25bfd0f596bb3e9fc01549a72d518f82d9d996975235a517f32b'
+CLEAN_SWIFT_SHA256 = '847c25e95d8c1928004be876ce97e4042ab034ce5996aab0a2f0f01bf2e70d73'
+CLEAN_MACHOS = (
+    'FreeFire',
+    'Frameworks/UnityFramework.framework/UnityFramework',
+    'Frameworks/DataDomeSDK.framework/DataDomeSDK',
+    'Frameworks/libswift_Concurrency.dylib',
+)
 ORIGINAL_ENTITLEMENTS = (
     b'com.apple.developer.devicecheck.appattest-environment',
     b'com.apple.developer.declared-age-range',
@@ -106,6 +114,27 @@ def main(path, deep=False, payload_name='libFFRuntime.dylib', snapshot_name='bla
                     clean_uf_macho = machotool.MachO(clean_uf)
                     check('clean UnityFramework has no payload',
                           not any(payload_name in n for n in clean_uf_macho.dylib_names()))
+                clean_aux = {
+                    'Frameworks/DataDomeSDK.framework/DataDomeSDK': CLEAN_DATADOME_SHA256,
+                    'Frameworks/libswift_Concurrency.dylib': CLEAN_SWIFT_SHA256,
+                }
+                for rel, want in clean_aux.items():
+                    member = f'{CLEAN_APP}/{rel}'
+                    if member in names:
+                        got = hashlib.sha256(archive.read(member)).hexdigest()
+                        check(f'clean {rel.rsplit("/", 1)[-1]} pristine', got == want)
+                    else:
+                        check(f'clean {rel.rsplit("/", 1)[-1]} pristine', False, 'missing')
+                rel_entries = sorted(n[len(CLEAN_APP) + 1:] for n in clean_entries)
+                allowed = [
+                    rel for rel in rel_entries
+                    if rel in CLEAN_MACHOS or '_CodeSignature' in rel.split('/')
+                ]
+                check('clean container slim',
+                      bool(rel_entries) and len(allowed) == len(rel_entries),
+                      f'{len(rel_entries)} entries, {len(rel_entries) - len(allowed)} unexpected')
+                check('clean container has signature files',
+                      '_CodeSignature/CodeResources' in rel_entries)
 
             for member in (f'{APP}/FreeFire', payload_member,
                            f'{APP}/Frameworks/UnityFramework.framework/UnityFramework'):

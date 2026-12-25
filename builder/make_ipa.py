@@ -3,8 +3,10 @@
 
 Pipeline:
   1. extract the IPA,
-  2. optionally snapshot the pristine app bundle (the runtime path redirect
-     that reads it is not shipped in the current payload),
+  2. optionally write a pristine snapshot zip, or a slim pristine clean
+     container at <bundle>/.cache/FreeFire.app holding only the files the
+     build patches or removes (the original Mach-Os and _CodeSignature
+     files) — everything else stays a single copy in the live bundle,
   3. copy the payload dylib into Frameworks/,
   4. add LC_LOAD_DYLIB to the launcher and strip its (now stale) signature,
   5. re-sign every Mach-O with ldid, keeping the launcher's original
@@ -107,6 +109,36 @@ def is_within(path, root):
     return path == root or path.startswith(root + os.sep)
 
 
+def copy_clean_container(app_dir, clean_root):
+    """Copy only the pristine files the build mutates.
+
+    Live re-signs every Mach-O and strips every _CodeSignature directory, so
+    those are the only paths the clean container has to answer for. Everything
+    else is read from the live bundle (new_bypass.m redirect_path), which keeps
+    the installed size down and lets hotfix downloads read back their own
+    writes.
+    """
+    count = 0
+    total = 0
+    for root, dirs, files in os.walk(app_dir):
+        dirs[:] = [d for d in dirs if d != '.cache']
+        rel_root = os.path.relpath(root, app_dir)
+        rel_parts = () if rel_root == '.' else tuple(rel_root.split(os.sep))
+        for name in sorted(files):
+            src = os.path.join(root, name)
+            rel = os.path.join(rel_root, name) if rel_root != '.' else name
+            parts = rel_parts + (name,)
+            keep = '_CodeSignature' in parts or is_macho(src)
+            if not keep:
+                continue
+            dst = os.path.join(clean_root, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            count += 1
+            total += os.path.getsize(src)
+    return count, total
+
+
 def sign_tree(app_dir, ldid, launcher_entitlements, skip_dir=None):
     signed = 0
     launcher_path = os.path.join(app_dir, 'FreeFire')
@@ -193,9 +225,9 @@ def main():
     clean_root = os.path.join(app_dir, CLEAN_CONTAINER_REL) if args.clean_copy else None
     if clean_root:
         os.makedirs(os.path.dirname(clean_root), exist_ok=True)
-        shutil.copytree(app_dir, clean_root, symlinks=True,
-                        ignore=shutil.ignore_patterns('.cache'))
-        print('[build] clean copy -> .cache/FreeFire.app')
+        count, total = copy_clean_container(app_dir, clean_root)
+        print(f'[build] clean copy -> .cache/FreeFire.app '
+              f'({count} files, {total / 1048576:.1f} MB)')
 
     frameworks = os.path.join(app_dir, 'Frameworks')
     os.makedirs(frameworks, exist_ok=True)

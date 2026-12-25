@@ -901,3 +901,65 @@ iPhone).
 
 Lesson: one view owns a touch. A stacked decoration must be interaction
 disabled, and toggling a sibling's superview off takes the sibling with it.
+
+---
+
+## BUG-031 - login hotfix fails with `Failed to download hotfix: SaveFailed` (`fixed-1.135.1-bug030`)
+
+Manifest (user, iPhone13,2 / iOS 27.2.1): every launch of
+`fixed-1.135.1-bug030` stops on the login hotfix download at 12%
+(2.92 MB / 23.19 MB) with the dialog `Failed to download hotfix: SaveFailed`.
+Tapping the menu's `Fix Login` button (hides the overlay for 40 s) moves the
+bar to 15%, then the same dialog returns. Game UI taps work; the menu reopens
+after the dialog.
+
+Evidence (CI artifact for `edfc8f2`):
+1. The dialog text is `T_50_HQ_LOGINERROR_3` in
+   `Data/resources.assets`: `Failed to download hotfix: {0} ...` ({0} is the
+   runtime error token).
+2. The resource updater lives in `global-metadata.dat` (`ResFileLoader`,
+   `ResMultiDownloadLoader`, `ResHotUpdater`, `DownloadMgr` with
+   `GetAvailableStorageBytes`, `HasEnoughStorage`, `IsStorageWriteFailure`,
+   `SaveFlagFile`; `ResFileLoaderState` carries `ERR_SAVE_TEMP_FAILED`,
+   `ERR_INSUFFICIENT_STORAGE`, ...). The updater writes hotfix files and flags
+   and reads them back for hash/flag checks.
+3. `make_ipa.py --clean-copy` copied the whole 1.59 GB bundle to
+   `.cache/FreeFire.app` before patching (installed footprint 3.19 GB), and
+   `new_bypass.m` redirected every read under the live bundle to that
+   build-time copy with no fallback. Any file the updater wrote under the
+   bundle was read back from the stale clean copy (missing/old content), so
+   the save/verify step failed with `SaveFailed`. The extra 1.59 GB also
+   narrowed the free space the updater's storage checks need.
+4. `_CodeSignature` directories are stripped from the live bundle during
+   signing; the full clean copy was the only place those paths could be read
+   from.
+
+Root cause: clean-container reads had no live fallback for paths the build
+does not replace, and the container duplicated the whole bundle on disk.
+
+Fix:
+- `builder/make_ipa.py`: clean container is now slim - `copy_clean_container`
+  copies only the pristine files the build mutates (all Mach-O images and the
+  `_CodeSignature` files) into `.cache/FreeFire.app`. The clean copy drops from
+  ~1.59 GB to ~209 MB; installed footprint drops to ~1.80 GB.
+- `dylib/vesper/new_bypass.m`: `redirect_path` redirects only when the clean
+  path is a regular file, or is a directory that no longer exists in the live
+  bundle (stripped `_CodeSignature`). Missing clean paths fall through to the
+  live bundle, so hotfix writes and read-backs stay consistent. Directory
+  listings come from the live bundle with the hidden-name filter.
+- `dylib/vesper/new_bypass.m`: `bsr_runtime_init` installs rebinds before the
+  ObjC swizzles so `orig_lstat` is resolved before `redirect_path` uses it.
+- `builder/verify_ipa.py`: pins clean `DataDomeSDK` and
+  `libswift_Concurrency.dylib` hashes, checks the clean container holds only
+  the four Mach-Os plus `_CodeSignature` files, and requires
+  `_CodeSignature/CodeResources`.
+
+Status: FIXED-UNVERIFIED (CI rebuild + verifier + undefined-symbol audit; not
+yet run on an iPhone). If `SaveFailed` persists, check free space first
+(Settings > General > iPhone Storage) and whether stock 1.135.1 shows the same
+dialog on the device.
+
+Lesson: a read redirect that shadows the live bundle must be limited to the
+paths the build actually replaced; anything the game writes at runtime has to
+stay readable from where it wrote it. Slim the pristine copy to what the
+detector asks for, not the whole bundle.

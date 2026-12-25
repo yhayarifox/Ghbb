@@ -401,8 +401,10 @@ static int is_hidden_env_name(const char *name) {
 }
 
 // ---------- clean container redirect ----------
-// Reads under the live bundle are answered from <bundle>/.cache/FreeFire.app,
-// which was copied before the payload was added and never contains .cache.
+// The clean container at <bundle>/.cache/FreeFire.app holds only the pristine
+// copies of files the build patches or removes in the live bundle (the four
+// Mach-O images and the _CodeSignature files). Everything else is read from
+// the live bundle so hotfix downloads and their read-backs see each other.
 static void cache_clean_paths(void) {
     NSString *bundle = [[NSBundle mainBundle] bundlePath];
     if (!bundle) return;
@@ -414,12 +416,28 @@ static void cache_clean_paths(void) {
              g_bundle_path, g_cache_seg);
 }
 
+// Redirect only when the clean container actually owns the path: regular
+// files (the patched Mach-Os and stripped _CodeSignature files), or a
+// directory that no longer exists in the live bundle. A missing clean file
+// means the live bundle is authoritative. Without this, a file the game
+// writes under the bundle is read back from the build-time clean copy
+// instead of the newly written live file, which ends in a SaveFailed on the
+// login hotfix flow (BUG-031).
 static int redirect_path(const char *p, char *out, size_t outlen) {
     if (!p || !g_bundle_path[0] || !g_clean_prefix[0]) return 0;
     if (is_blocked_path(p)) return 0;
     if (!strstr(p, g_bundle_path)) return 0;
     if (g_cache_seg[0] && strstr(p, g_cache_seg)) return 0;
-    return redirect_to_clean_c(p, out, outlen) ? 1 : 0;
+    if (!redirect_to_clean_c(p, out, outlen)) return 0;
+    if (!orig_lstat) return 0;
+    struct stat cs;
+    if (orig_lstat(out, &cs) != 0) return 0;
+    if (S_ISREG(cs.st_mode)) return 1;
+    if (S_ISDIR(cs.st_mode)) {
+        struct stat ls;
+        if (orig_lstat(p, &ls) != 0) return 1;
+    }
+    return 0;
 }
 
 static void unredirect_path(char *buf, size_t cap) {
@@ -1235,8 +1253,9 @@ void bsr_runtime_init(void) {
     strings_init();
     cache_self_image();
     cache_clean_paths();
-    install_clean_swizzles();
+    // Resolve orig_* before any swizzle can call redirect_path (orig_lstat).
     install_rebinds();
+    install_clean_swizzles();
     pthread_t th;
     if (pthread_create(&th, NULL, rebind_retry_thread, NULL) == 0) {
         pthread_detach(th);
