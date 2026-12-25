@@ -1273,3 +1273,103 @@ launcher `__TEXT` sha256 `4cae2622437cd12d8b0c7b958d38c74d9c9041f4f9bcd09bd18106
 Release `fixed-1.135.1-bug035` asset `FreeFire-BlackSword-1.135.1.ipa`,
 size 626138630 bytes, sha256
 `70b97b0cdd53533262185646f96bdbe43849af059ce6b17c7f6c9a3912954f0f`.
+
+## BUG-036 - banned guest identity survives reinstall; in-menu Reset Guest is a dead stub (`reset-guest-1.135.1` one-shot tool)
+
+Manifest (2026-12-25): after installing the BUG-035 build and choosing Guest
+login, the client still signs in with the old guest ID, which is banned
+("used modifier"). Deleting and reinstalling the app does not clear it, so a
+fresh guest account cannot be created. The "Reset Guest" checkbox in the
+payload menu does nothing.
+
+Evidence:
+- `dylib/vesper/ImGuiDrawView.mm:152-158`: `rsttk` is checked by `Guest()`,
+  but both branches return `true`; the checkbox at line 1526 toggles a value
+  that changes nothing. `dylib/vesper/Esp/ImGuiDrawView.h:98` declares
+  `- (void)resetGuest:(BOOL)enable;` with no implementation in the tree.
+- UnityFramework 1.135.1 (clean) stores the guest credentials in the iOS
+  Keychain through the BeeTalk SDK (`BTKeychainService`, service `@""` for
+  the standard entries): account names `kGuestAccountUid`,
+  `kGuestAccountPassword`, `kGuestAccountGroupUid`,
+  `kGuestAccountGroupPassword`, plus `...Sandbox` variants. The access group
+  comes from `+[BTSessionGuest accessGroup]`, which reads `AppGroup` from
+  Info.plist (`group.freefire`); the launcher entitlements carry a
+  production `application-identifier` and no `keychain-access-groups`.
+- Keychain items outlive app deletion under the same signing identity, so
+  reinstalling the same bundle ID presents the same guest UID.
+- Environment branch: `+[BTSessionGuest uidIdentifer]` at `0x9b09178`,
+  `uidGroupIdentifer` `0x9b09200`, `passwordIdentifier` `0x9b09288`,
+  `passwordGroupIdentifier` `0x9b09310` check
+  `[[BTUtility appParameters] objectForKeyedSubscript:@"env"]
+  isEqualToString:@"production"` and otherwise select the `...Sandbox`
+  names. `env` comes from the global `BTUtility currentEnvType`
+  (`0xbf91830`), set to `@"production"` only when it equals 1
+  (`0x9b124a8`-`0x9b124d4`); early in launch it is still unset.
+- `+[BTSessionGuest removeGuestAccount]` (`0x9b08494`) deletes only the
+  names selected by the current `env`, and `+[BeeTalk resetGuest]`
+  (`0x9ab9428`) ends with a tail call to it. A reset that runs before the
+  SDK sets `env` would leave the production entries behind.
+
+Fix (`reset-guest-1.135.1` pre-release, one-shot):
+- `dylib/vesper/guest_reset.m` + `guest_reset.h` (new): a watcher thread
+  polls `objc_lookUpClass` for `BeeTalk`, `BTSessionGuest` and
+  `BTKeychainService` (1200 x 50 ms); once present it dispatches to the main
+  queue. The main pass calls `+[BeeTalk resetGuest]` and
+  `+[BTSessionGuest removeGuestAccount]`, then wipes every production and
+  sandbox account name directly through `+[BTKeychainService
+  sharedInstance]` (`passwordForService:account:accessGroup:` and
+  `deletePasswordForService:account:accessGroup:` plus the no-group
+  variants, for both standard and `group.freefire`) and both the standard
+  and app-group `NSUserDefaults` suites. It reads every entry back, retries
+  the direct wipe up to 2 more times (800 ms apart) if anything remains or
+  `+[BTSessionGuest guestLoginExisted]` / `+[BeeTalk hasGuestAccount]` is
+  still true, writes `bs.guestReset.done.v1` to `NSUserDefaults` only on a
+  clean pass, and shows a `UIAlertController` (window level 10000020) with
+  "Guest Reset Complete" / "Guest Reset FAILED" and the before/after counts
+  (`production=%d sandbox=%d`).
+- `dylib/vesper/Esp/LoadView.mm`: under `#ifdef GUEST_RESET` the
+  `initialize` constructor calls `bs_guest_reset_start()` after
+  `bsr_runtime_init()` and `bs_install_three_finger_tap()`.
+- `dylib/vesper/Makefile`: `ifeq ($(GUEST_RESET),1)` appends `guest_reset.m`
+  and `-DGUEST_RESET=1`.
+- `.github/workflows/build-ff-ipa.yml`: `guest_reset` boolean
+  workflow_dispatch input (`default: false`); output IPA is named
+  `FreeFire-ResetGuest-1.135.1.ipa` when true. With no input, or on push,
+  the normal BUG-035 IPA is built unchanged.
+- One variable: guest reset only. No change to `new_bypass.m`.
+
+Verification (CI + artifact inspection):
+- CI run `51845528762` (`guest_reset=true`, commit `aa55080`) green;
+  `guest_reset.m` compiled arm64 with no warnings from it; `verify_ipa.py
+  --deep --clean-copy --payload-name libFFRuntime.dylib` 29/29; artifact
+  `FreeFire-ResetGuest-1.135.1.ipa` 626144540 bytes, sha256
+  `00d7399904edbd58253ea6256c16461adde5c09291dddf3c72f51a9cc25c10c1`.
+- Dylib wiring on the downloaded `BlackSword.dylib` (4318336 bytes):
+  `__mod_init_func` ctor `0x28cc8` calls `0x8abb8` at `0x28d30` after
+  `0x10260` and `0x8c2b0`; `0x8abb8` is `bs_guest_reset_start` (loads the
+  marker CFString `0x131bc0`, `standardUserDefaults` + `boolForKey:`,
+  returns when set, else `pthread_create(&th, NULL, 0x8ac40, NULL)` +
+  `pthread_detach`); `0x8ac40` polls the three classes and dispatches to
+  main. All guest CFStrings (`kGuestAccount*`, "Guest Reset Complete",
+  "Guest Reset FAILED", the before/after message) and selector strings
+  (`resetGuest`, `removeGuestAccount`, `guestLoginExisted`,
+  `hasGuestAccount`, keychain get/delete selectors) are referenced from the
+  reset code.
+- Non-reset variant re-confirmed on the same commit: CI run `51847394619`
+  (workflow_dispatch with default `guest_reset=false`) green.
+- Release: pre-release `reset-guest-1.135.1` on commit `aa55080`, asset
+  `FreeFire-ResetGuest-1.135.1.ipa`. `fixed-1.135.1-bug035` stays Latest.
+
+Status: FIXED-UNVERIFIED (CI-verified, device pending).
+
+Usage: install the reset IPA the same way/signing identity as the current
+build; open Free Fire once and wait for the alert; note the before/after
+counts; tap OK; force-close; install `fixed-1.135.1-bug035` over it; log in
+as Guest and expect a new UID. If the alert says FAILED, open the reset
+build again (the marker is only set on a clean pass) and report the counts.
+
+Lesson: local guest credentials live in the Keychain under the signing
+identity, not in the app container, so reinstalling does not reset them; a
+reset must cover both env-specific account-name sets and verify by read-back
+rather than trusting a single SDK call; a UI checkbox whose handler is
+unimplemented is not a feature.
