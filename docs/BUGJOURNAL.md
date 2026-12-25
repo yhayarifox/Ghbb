@@ -648,3 +648,34 @@ or that the inline gates survive code-signing page protection).
 Lesson: fake store files and debug entitlements are signatures, not cover.
 Keep identifiers out of the binary's plaintext, keep the clean copy pristine,
 and close the report path at the protocol boundary.
+
+---
+
+## BUG-026 — CI payload build failed on an ARC bridged cast in `new_bypass.m`
+
+Manifest: GitHub Actions run 51737678670 (`build-ff-ipa.yml`, commit 7e849d0)
+failed in the payload job; `new_bypass.m` did not compile.
+
+Evidence (`payload-log` artifact, `/tmp` runner lines):
+```
+new_bypass.m:332:32: error: cast of Objective-C pointer type 'Class' to C pointer type 'const void *' requires a bridged cast
+    return cls && is_self_addr((const void *)cls);
+```
+`new_bypass.m` is compiled as Objective-C with `-fobjc-arc` (Theos default in
+this Makefile). Every other translation unit in that run compiled or only
+emitted existing warnings.
+
+Root cause: `is_self_class(Class cls)` cast the object pointer `cls` directly
+to `const void *`. Under ARC an ObjC object pointer cannot be implicitly
+bridged to a C pointer; the compiler requires `__bridge` for a non-owning
+address cast.
+
+Fix: `return cls && is_self_addr((__bridge void *)cls);` (commit after 7e849d0).
+No other direct ObjC-to-C pointer casts exist in `new_bypass.m`; the remaining
+`(void *)` casts are function pointers in the `rebinding` table.
+
+Status: FIXED-UNVERIFIED (compile re-check only possible through the next
+GitHub Actions run).
+
+Lesson: in an ARC `.m` file, address-only comparisons of `id`/`Class`/`SEL`
+go through `__bridge void *`; `-fno-objc-arc` is not set here.

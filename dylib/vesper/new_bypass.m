@@ -329,7 +329,7 @@ static int is_self_addr(const void *addr) {
 }
 
 static int is_self_class(Class cls) {
-    return cls && is_self_addr((const void *)cls);
+    return cls && is_self_addr((__bridge void *)cls);
 }
 
 static uint32_t real_index_for_visible(uint32_t vis) {
