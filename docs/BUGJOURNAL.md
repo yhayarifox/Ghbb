@@ -1052,3 +1052,69 @@ libFFRuntime.dylib` 29/29; undefined symbols system libraries only.
 Release `fixed-1.135.1-bug032` asset `FreeFire-BlackSword-1.135.1.ipa`,
 size 626145675 bytes, sha256
 `cea414bdd0095d4278a8c988ad69c694ca44194097f634d8a444b26615f7ac1e`.
+
+Dated addendum (2026-12-25, device log received): user installed
+`fixed-1.135.1-bug032` and reproduced `Failed to download hotfix: SaveFailed`
+at 12%. `Diag` tail (pid 58970, container
+`50B8DD9B-4BB0-43E0-8E7D-93493C47923B`) shows:
+- `stat` of `.../Documents/contentcache/Compulsory/ios` and
+  `.../Compulsory/ios/fileinfo` returned 0, then
+  `open .../fileinfo flags=0x602` returned -1 errno=13 (EACCES).
+- Cached files under `.../contentcache/Compulsory/ios/gameassetbundles/...`
+  had `stat` ret=0 and `open flags=0x0` ret=-1 errno=13.
+- Writes to contentcache temp files and `Documents/ImageCache/...` succeeded
+  (fd=29, 344033 bytes written, close ret=0); `mkdir` under `ImageCache`
+  returned 0; user reports ~5 GB free.
+Root cause is not disk space; fixed in BUG-033.
+
+---
+
+## BUG-033 - variadic fishhook ABI mismatch in `open`/`openat`/`fcntl`: mode/arg read from x2 instead of the arm64 variadic stack slot (root cause of BUG-032)
+
+Date: 2026-12-25
+
+Manifest: `fixed-1.135.1-bug032` on device fails at 12% with
+`Failed to download hotfix: SaveFailed`; the BUG-032 Diag log shows stat OK
+but `open` EACCES on `fileinfo` (flags=0x602) and cached `Compulsory/ios`
+files (flags=0x0), while fresh writes in the same container succeed.
+
+Root cause: on Apple arm64 variadic arguments are passed on the stack, not
+in registers. UnityFramework call sites confirm the ABI: at `0x90d8424`
+`mov w8, #0x1b6` (0666), `0x90d8428` `str x8, [sp, #-0x80]!`,
+`0x90d8430` `bl _open`; `fcntl` sites likewise push the third arg
+(`0x90c660c` `str x21, [sp]`, `0x90c6618` `bl _fcntl`; 28 call sites).
+The fishhook wrappers were fixed-arity:
+`stub_open(const char *, int, mode_t)`, `stub_openat(int, const char *, int,
+mode_t)`, `stub_fcntl(int, int, void *)`, and `orig_open`/`orig_openat`/
+`orig_fcntl` were fixed-arity too. Every call therefore read the mode/arg
+from x2 (leftover garbage), then called the real variadic libc function
+fixed-arity so the real function read a garbage stack slot. Files created via
+`O_CREAT` got garbage permission bits (commonly 0000); the creating fd still
+wrote fine, but every later `open` of those files failed EACCES with `stat`
+still working. This explains `fileinfo` (created by an earlier run) failing
+`open(O_RDWR|O_CREAT|O_TRUNC)` EACCES, cached `Compulsory/ios` files failing
+`open(O_RDONLY)` EACCES, and fresh `ImageCache`/temp writes succeeding on the
+new fd. Introduced with the fishhook FS hooks in `5d01c80`; surfaced at the
+first hotfix save/read-back.
+
+Fix (`fixed-1.135.1-bug033`):
+- `dylib/vesper/new_bypass.m`: `orig_open`/`orig_openat`/`orig_fcntl` typed
+  variadic; `stub_open`/`stub_openat` are variadic, pull `mode_t` with
+  `va_arg(ap, int)` when `O_CREAT` is set, and forward as a variadic call;
+  `stub_fcntl` is variadic and forwards the third arg through `va_arg`.
+- `dylib/vesper/new_bypass.m`: `diag_heal_owner_mode()` repairs files already
+  damaged by prior builds: on `EACCES` for a regular file inside the app
+  container (`NSHomeDirectory()` prefix) whose owner bits lack the requested
+  read/write access, `chmod` adds `S_IRUSR|S_IWUSR`, retries the open once,
+  and logs `open repair path=... flags=... oldmode=... newmode=... chmod=...`.
+  `bs_diag_init` captures the home prefix and resolves raw `chmod`.
+- BUG-032 diagnostics stay in place; the fix build's `Diag` log will show
+  repair lines if damaged files were present.
+- One variable: variadic hook ABI correctness plus healing of files mangled
+  by the old hook.
+
+Status: FIXED-UNVERIFIED (CI and device pending).
+
+Lesson: a fishhook replacement for a variadic libc function on arm64 must be
+variadic itself, and its saved original must be typed variadic so the
+forwarded call puts arguments in the stack slots the real function reads.

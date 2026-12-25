@@ -60,8 +60,8 @@ static int      (*orig_fstatat64)(int, const char *, void *, int) = NULL;
 static int      (*orig_statfs)(const char *, struct statfs *) = NULL;
 static int      (*orig_access)(const char *, int) = NULL;
 static int      (*orig_faccessat)(int, const char *, int, int) = NULL;
-static int      (*orig_open)(const char *, int, mode_t) = NULL;
-static int      (*orig_openat)(int, const char *, int, mode_t) = NULL;
+static int      (*orig_open)(const char *, int, ...) = NULL;
+static int      (*orig_openat)(int, const char *, int, ...) = NULL;
 static int      (*orig_open_dprotected_np)(const char *, int, mode_t, int, int) = NULL;
 static FILE    *(*orig_fopen)(const char *, const char *) = NULL;
 static int      (*orig_fclose)(FILE *) = NULL;
@@ -74,7 +74,7 @@ static int      (*orig_unlink)(const char *) = NULL;
 static long     (*orig_syscall)(long, ...) = NULL;
 static char    *(*orig_getenv)(const char *) = NULL;
 static FILE    *(*orig_freopen)(const char *, const char *, FILE *) = NULL;
-static int      (*orig_fcntl)(int, int, void *) = NULL;
+static int      (*orig_fcntl)(int, int, ...) = NULL;
 static DIR     *(*orig_opendir)(const char *) = NULL;
 static struct dirent *(*orig_readdir)(DIR *) = NULL;
 static int      (*orig_closedir)(DIR *) = NULL;
@@ -493,6 +493,7 @@ typedef struct diag_fd_slot {
 } diag_fd_slot;
 
 static char g_diag_log_path[1024];
+static char g_home_prefix[1024];
 static int g_diag_ready = 0;
 static int g_diag_capped = 0;
 static volatile int g_diag_bytes = 0;
@@ -503,6 +504,7 @@ static int (*diag_open_fn)(const char *, int, ...) = NULL;
 static ssize_t (*diag_write_fn)(int, const void *, size_t) = NULL;
 static int (*diag_close_fn)(int) = NULL;
 static int (*diag_statfs_fn)(const char *, struct statfs *) = NULL;
+static int (*diag_chmod_fn)(const char *, mode_t) = NULL;
 static __thread int tl_diag_busy = 0;
 
 static void diag_append_raw(const char *line, size_t n) {
@@ -728,6 +730,7 @@ static void bs_diag_init(void) {
     if (!diag_write_fn) diag_write_fn = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_DEFAULT, "write");
     if (!diag_close_fn) diag_close_fn = (int (*)(int))dlsym(RTLD_DEFAULT, "close");
     if (!diag_statfs_fn) diag_statfs_fn = (int (*)(const char *, struct statfs *))dlsym(RTLD_DEFAULT, "statfs");
+    if (!diag_chmod_fn) diag_chmod_fn = (int (*)(const char *, mode_t))dlsym(RTLD_DEFAULT, "chmod");
 
     NSString *home = NSHomeDirectory();
     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
@@ -737,6 +740,7 @@ static void bs_diag_init(void) {
     }
     const char *h = home ? home.UTF8String : NULL;
     const char *d = docs ? docs.UTF8String : NULL;
+    if (h && h[0]) snprintf(g_home_prefix, sizeof(g_home_prefix), "%s", h);
     snprintf(g_diag_log_path, sizeof(g_diag_log_path), "%s/bs_diag.log", d ? d : "");
     for (int i = 0; i < DIAG_FD_SLOTS; i++) {
         g_diag_fds[i].fd = 0;
@@ -760,6 +764,39 @@ static void bs_diag_init(void) {
 
 const char *bs_diag_log_path(void) {
     return g_diag_ready ? g_diag_log_path : "";
+}
+
+// Older builds passed the open()/openat() mode in x2 through a fixed-arity
+// fishhook stub, but arm64 passes variadic arguments on the stack; files
+// created through the hook got a garbage mode and later opens fail EACCES.
+// Restore owner rw on regular files inside the app container so existing
+// installs heal without a reinstall.
+static int path_is_in_home(const char *p) {
+    if (!p || !g_home_prefix[0]) return 0;
+    size_t n = strlen(g_home_prefix);
+    while (n > 1 && g_home_prefix[n - 1] == '/') n--;
+    return strncmp(p, g_home_prefix, n) == 0 && (p[n] == '/' || p[n] == '\0');
+}
+
+static int diag_heal_owner_mode(const char *op, const char *p, int flags, int e) {
+    if (e != EACCES || !diag_chmod_fn || !orig_stat) return 0;
+    if (!p || p[0] != '/' || !path_is_in_home(p)) return 0;
+    struct stat st;
+    memset(&st, 0, sizeof(st));
+    if (orig_stat(p, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    int acc = flags & O_ACCMODE;
+    mode_t need;
+    if (acc == O_RDONLY) need = S_IRUSR;
+    else if (acc == O_WRONLY) need = S_IWUSR;
+    else need = S_IRUSR | S_IWUSR;
+    mode_t oldm = (mode_t)(st.st_mode & 07777);
+    if ((oldm & need) == need) return 0;
+    mode_t newm = (mode_t)(oldm | S_IRUSR | S_IWUSR);
+    int cr = diag_chmod_fn(p, newm);
+    int ce = errno;
+    diag_log("%s repair path=\"%s\" flags=0x%x oldmode=0%o newmode=0%o chmod=%d errno=%d",
+             op, p, flags, (unsigned)oldm, (unsigned)newm, cr, ce);
+    return cr == 0;
 }
 
 // ---------- filesystem stubs ----------
@@ -924,7 +961,14 @@ static int stub_faccessat(int d, const char *p, int m, int f) {
     return r;
 }
 
-static int stub_open(const char *p, int f, mode_t m) {
+static int stub_open(const char *p, int f, ...) {
+    mode_t m = 0;
+    if (f & O_CREAT) {
+        va_list ap;
+        va_start(ap, f);
+        m = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
     if (is_blocked_path(p)) {
         if (diag_path_interesting(p, flags_are_write(f), 1)) {
             diag_log("open blocked path=\"%s\" flags=0x%x", p ? p : "(null)", f);
@@ -942,13 +986,24 @@ static int stub_open(const char *p, int f, mode_t m) {
         r = orig_open(p, f, m);
         e = errno;
     }
+    if (r < 0 && !redirected && diag_heal_owner_mode("open", p, f, e)) {
+        r = orig_open(p, f, m);
+        e = errno;
+    }
     diag_open_event("open", p, f, r, e, redirected);
     if (r >= 0 && flags_are_write(f)) diag_fd_add(r, p);
     errno = e;
     return r;
 }
 
-static int stub_openat(int d, const char *p, int f, mode_t m) {
+static int stub_openat(int d, const char *p, int f, ...) {
+    mode_t m = 0;
+    if (f & O_CREAT) {
+        va_list ap;
+        va_start(ap, f);
+        m = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
     if (is_blocked_path(p)) {
         if (diag_path_interesting(p, flags_are_write(f), 1)) {
             diag_log("openat blocked path=\"%s\" flags=0x%x", p ? p : "(null)", f);
@@ -963,6 +1018,10 @@ static int stub_openat(int d, const char *p, int f, mode_t m) {
         e = errno;
         redirected = 1;
     } else {
+        r = orig_openat(d, p, f, m);
+        e = errno;
+    }
+    if (r < 0 && !redirected && diag_heal_owner_mode("openat", p, f, e)) {
         r = orig_openat(d, p, f, m);
         e = errno;
     }
@@ -1051,8 +1110,12 @@ static FILE *stub_freopen(const char *p, const char *m, FILE *f) {
     return r;
 }
 
-static int stub_fcntl(int fd, int cmd, void *arg) {
+static int stub_fcntl(int fd, int cmd, ...) {
     if (!orig_fcntl) { errno = ENOSYS; return -1; }
+    va_list ap;
+    va_start(ap, cmd);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
     return orig_fcntl(fd, cmd, arg);
 }
 
