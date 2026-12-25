@@ -20,3 +20,4 @@ extern UIButton* InvisibleMenuButton;
 extern UIButton* VisibleMenuButton;
 extern UITextField* hideRecordTextfield;
 extern UIView* hideRecordView;
+void bs_menu_sync(BOOL open);

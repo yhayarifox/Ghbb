@@ -87,19 +87,27 @@ static NSInteger g_three_touches = 0;
 
 static void bs_send_event(id self, SEL _cmd, UIEvent *event) {
     if (event.type == UIEventTypeTouches) {
-        NSInteger began = 0, ended = 0;
+        NSInteger active = 0, ended = 0;
         for (UITouch *touch in [event allTouches]) {
-            if (touch.phase == UITouchPhaseBegan) began++;
-            else if (touch.phase == UITouchPhaseEnded) ended++;
+            if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
+                ended++;
+            } else {
+                active++;
+            }
         }
-        if (began >= 3) {
-            g_three_start = CACurrentMediaTime();
-            g_three_touches = (NSInteger)[event allTouches].count;
-        } else if (ended && g_three_start > 0 && g_three_touches >= 3 &&
-                   CACurrentMediaTime() - g_three_start < 0.6) {
+        if (active >= 3) {
+            // Touches can arrive one per event; start the clock on the first
+            // moment three fingers are down together, not only on a batched
+            // began event (the old check missed that and was flaky).
+            if (g_three_touches < 3) g_three_start = CACurrentMediaTime();
+            g_three_touches = active;
+        } else if (g_three_touches >= 3) {
+            CFTimeInterval held = CACurrentMediaTime() - g_three_start;
             g_three_start = 0;
             g_three_touches = 0;
-            dispatch_async(dispatch_get_main_queue(), ^{ bs_toggle_menu(); });
+            if (ended > 0 && held >= 0.0 && held < 0.6) {
+                dispatch_async(dispatch_get_main_queue(), ^{ bs_toggle_menu(); });
+            }
         }
     }
     if (orig_sendEvent) orig_sendEvent(self, _cmd, event);
@@ -201,6 +209,10 @@ __attribute__((constructor)) static void initialize()
     VisibleMenuButton.layer.borderWidth = 1.0;
     VisibleMenuButton.layer.borderColor = [[UIColor colorWithWhite:1.0 alpha:0.35] CGColor];
     [VisibleMenuButton setBackgroundImage:menuIconImage forState:UIControlStateNormal];
+    // Decoration only: it sits on top of InvisibleMenuButton, which owns the
+    // tap and drag recognisers. Without this the icon swallowed every touch
+    // and the circle did nothing (BUG-030).
+    VisibleMenuButton.userInteractionEnabled = NO;
     if (VisibleMenuButton.superview != host) [host addSubview:VisibleMenuButton];
 }
 
@@ -233,6 +245,14 @@ __attribute__((constructor)) static void initialize()
     }
 }
 @end
+
+// Keeps the host state in step when ImGui closes itself via the title-bar X.
+// Does not touch MenDeal, so it cannot fight +showChange:.
+void bs_menu_sync(BOOL open) {
+    if (g_menuVisible == open) return;
+    g_menuVisible = open;
+    [[extraInfo GetImGuiView].view setUserInteractionEnabled:open];
+}
 
 static void bs_set_menu(BOOL open) {
     g_menuVisible = open;

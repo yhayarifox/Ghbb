@@ -837,3 +837,67 @@ are the only runtime patching that survives.
 Addendum (2026-12-25) to BUG-025: the seven inline FFANTI gates described
 there are removed from the payload by BUG-029; they cannot be shipped as
 runtime `__TEXT` patches on iOS 27.
+
+---
+
+## BUG-030 - circle icon dead, game UI unclickable, 3-finger toggle flaky (`fixed-1.135.1-bug029`)
+
+Manifest (user, device): `fixed-1.135.1-bug029` launches and the menu is
+reachable with a three-finger tap, but:
+1. tapping the floating circle does nothing;
+2. tapping game UI ("Continue" on the login hotfix dialog, etc.) does not
+   register;
+3. the three-finger gesture only worked intermittently.
+
+Evidence (`Esp/LoadView.mm`, `ImGuiDrawView.mm` at `64c5867`):
+1. `initTapGes` adds `InvisibleMenuButton` (owns the tap recognizer
+   `showMenu:` and the `TouchDragInside` mover), then adds
+   `VisibleMenuButton` on top at the same 50x50 frame with no target and no
+   action. It is a normal `UIButton` with interaction enabled, so every touch
+   landed on the decoration and never reached the button underneath.
+2. `drawInMTKView:` ran
+   `[self.view.superview setUserInteractionEnabled:NO]` whenever the menu
+   was closed. `self.view.superview` is the passthrough host that contains
+   both the Metal view and the icon buttons, so closing the menu disabled
+   the icon as well. With the menu open the full-screen Metal view
+   intentionally holds all touches, so game taps are blocked while the menu
+   is up (by design), but a user who tapped "Continue" with the menu open
+   saw nothing happen and had no obvious way to know why.
+3. The title-bar `X` lets ImGui clear `MenDeal` inside `ImGui::Begin`, but
+   `g_menuVisible` in `LoadView.mm` stayed `YES`. The next three-finger tap
+   called `bs_toggle_menu()` -> `bs_set_menu(NO)` on a menu that was already
+   closed; the following tap was needed to open it. First tap after X was
+   dead.
+4. `bs_send_event` counted only touches whose phase was `Began` in the
+   current event (`began >= 3`). When three fingers arrive in separate
+   events (common on a fast tap), `began` is never >= 3 and the gesture is
+   dropped. It also required the lift to arrive within 0.6 s of the last
+   `Began` event, which could fire at the wrong time.
+
+Root cause: decoration button stole the icon's touches, the per-frame
+interaction toggle disabled the icon's host, the host-side visibility flag
+drifted from `MenDeal` after the title-bar close, and the three-finger
+detector assumed batched began events.
+
+Fix:
+- `Esp/LoadView.mm`: `VisibleMenuButton.userInteractionEnabled = NO`
+  (decoration only; `InvisibleMenuButton` underneath now receives the tap
+  and drag).
+- `Esp/LoadView.mm`: new `void bs_menu_sync(BOOL open)` updates
+  `g_menuVisible` and the Metal view's interaction when ImGui closes itself
+  via `X` (declared in `Esp/Includes.h`).
+- `ImGuiDrawView.mm`: `drawInMTKView:` toggles only `[self.view
+  setUserInteractionEnabled:(MenDeal == true)]` and calls `bs_menu_sync`;
+  the host (`self.view.superview`) and `menuTouchView` are no longer
+  disabled. The `BSPassthroughView` hitTest already passes touches outside
+  the icon to the game while closed.
+- `Esp/LoadView.mm`: `bs_send_event` counts currently active touches
+  (`phase` not Ended/Cancelled), starts the clock the first moment three are
+  down together, and on the lift toggles if the three-finger hold was under
+  0.6 s. Works whether touches arrive batched or one per event.
+
+Status: FIXED-UNVERIFIED (rebuilt, verified in CI; not yet run on an
+iPhone).
+
+Lesson: one view owns a touch. A stacked decoration must be interaction
+disabled, and toggling a sibling's superview off takes the sibling with it.

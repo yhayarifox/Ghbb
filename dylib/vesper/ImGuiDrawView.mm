@@ -1191,18 +1191,12 @@ style.ItemSpacing = ImVec2(6.0f, 2.0f);
 
     hideRecordTextfield.secureTextEntry = StreamerMode;
 
-    if (MenDeal == true)
-    {
-        [self.view setUserInteractionEnabled:YES];
-        [self.view.superview setUserInteractionEnabled:YES];
-        [menuTouchView setUserInteractionEnabled:YES];
-    }
-    else if (MenDeal == false)
-    {
-        [self.view setUserInteractionEnabled:NO];
-        [self.view.superview setUserInteractionEnabled:NO];
-        [menuTouchView setUserInteractionEnabled:NO];
-    }
+    // Only the Metal view toggles interaction. The overlay host (the icon's
+    // parent) must stay interactive or the floating circle dies, and the
+    // passthrough hitTest already hands every touch outside the icon to the
+    // game while the menu is closed (BUG-030).
+    [self.view setUserInteractionEnabled:(MenDeal == true)];
+    bs_menu_sync(MenDeal);
 
     MTLRenderPassDescriptor* renderPassDescriptor = view.currentRenderPassDescriptor;
     if (renderPassDescriptor != nil)
