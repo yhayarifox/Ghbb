@@ -963,3 +963,84 @@ Lesson: a read redirect that shadows the live bundle must be limited to the
 paths the build actually replaced; anything the game writes at runtime has to
 stay readable from where it wrote it. Slim the pristine copy to what the
 detector asks for, not the whole bundle.
+
+---
+
+## BUG-032 - `SaveFailed` at 12% (2.82 MB / 23.19 MB) persists on `fixed-1.135.1-bug031`; diagnostic build (`fixed-1.135.1-bug032`)
+
+Date: 2026-12-25
+
+Manifest (user, iPhone13,2 / iOS 27.2.1): `fixed-1.135.1-bug031` stops
+again on the login hotfix download at 12% (2.82 MB / 23.19 MB) with the
+dialog `Failed to download hotfix: SaveFailed`. BUG-031 (slim clean
+container + live fallback reads) did not change the symptom.
+
+Dated addendum to BUG-031 (entry kept, append-only): the FIXED-UNVERIFIED
+claim for `fixed-1.135.1-bug031` is disproven on device. Release
+`fixed-1.135.1-bug031` is SUPERSEDED. Root cause of `SaveFailed` remains open.
+
+Evidence (static, UnityFramework 1.135.1 / global-metadata):
+1. `ResHotUpdaterContext`: caller at `0x5508e20`-`0x5508f14` sets
+   `VersionInfoPath` (`+0x28`) = `"versioninfo"`, `FileInfoPath` (`+0x30`)
+   = `"fileinfo"`.
+2. `ResHotUpdater::InitContextInfo` (`0x721d62c`) builds `CacheAddr`
+   (`+0xa0`) = `Path.Combine(Application.persistentDataPath,
+   "contentcache/Compulsory/ios")`, `OptionalCacheAddr` (`+0xb8`) =
+   `.../contentcache/Optional/ios`, `TempCacheAddr` (`+0xc0`) =
+   `.../contentcache/Temp/ios`; `+0x98/+0xa8/+0xb0` come from
+   `Application.streamingAssetsPath` (`0x8d3fda8`, `file://` + `/streaming...`);
+   `persistentDataPath` is `0x8d3fde8`.
+3. `NotifyFileDownloaded` (`0x7227078`) at `0x7227144`-`0x7227158` calls
+   `ResVersionInfo.SaveFileInfo(this=m_LocalVersionInfo, context=m_Context, 0)`;
+   nonzero return -> `SetLastError(2)` at `0x72271d4`.
+4. `ResVersionInfo.SaveFileInfo` (`0x728a270`) branches on `this+0x27 == 1`
+   -> `SaveFileinfo_Optimize` (`0x728a284`), else `SaveFilleInfo_Old`.
+5. `SaveFileinfo_Optimize` writes `Path.Combine(CacheAddr, FileInfoPath)` =
+   `<persistentDataPath>/contentcache/Compulsory/ios/fileinfo` via
+   `Directory.CreateDirectory` + `File.Create` + per-row `FileStream.Write`.
+   Every exception in the method is caught and returns
+   `HaveEnoughStorage() ? 2 : 5`; `HaveEnoughStorage` is free > 1023 B, so
+   `SaveFailed` (2) does not rule out disk-full by itself (5 only fires when
+   free < 1 KiB).
+6. `ResDownloadFileLoader.OnUpdate` maps temp write/hash exceptions to 2
+   unless `IsDiskFull` (`free < loader+0x30` TotalSize) -> 5, logging
+   `Write Temp File failed :  ` / `Hash Temp File failed :  `.
+7. `persistentDataPath` is outside the bundle, so the slim clean-container
+   redirect does not touch hotfix paths (static reading). The failure is a
+   real runtime FS/exception outcome; no device log existed before this
+   build.
+
+Fix (diagnostic only, `fixed-1.135.1-bug032`):
+- `dylib/vesper/new_bypass.m`: pass-through FS instrumentation, no
+  behaviour change. Appends events to `<Documents>/bs_diag.log` (2 MiB cap).
+  Raw libc `open/write/close/statfs` pointers resolved before fishhook
+  rebinds, errno saved/restored around every log line, TLS recursion guard.
+  Logged hooks: `stat/lstat/fstatat/stat64/lstat64/fstatat64/statfs/access/
+  faccessat/open/openat/open_dprotected_np/fopen/freopen/close/fclose/
+  opendir/readlink/realpath`; new pass-through stubs for
+  `write/mkdir/rmdir/rename/unlink`; fd table (64 slots) reports first
+  write, every 64 KiB, write failures, and close summary. Path filter:
+  `contentcache`, `streaming`, `fileinfo`, `versioninfo`, `gameassetbundles`,
+  `/Documents`, `/Library/Application Support`, and bundle paths on
+  write/failure (own log path excluded). Startup header logs OS version and
+  `statfs` free/total for home, `/`, docs.
+- `dylib/vesper/new_bypass.h`: `bs_diag_log_path()` declaration.
+- `dylib/vesper/ImGuiDrawView.mm`: `Diag` tab showing the last 12 KB of the
+  log (2 s auto-refresh) with `Refresh` and `Copy Log` (UIPasteboard).
+- One variable: diagnostics only; BUG-030 touch work untouched.
+
+Status: OPEN (diagnostic build pending CI/device run; no device log yet).
+
+Next check on device:
+1. Install `fixed-1.135.1-bug032`, reproduce the hotfix dialog.
+2. Circle icon -> `Diag` tab -> `Refresh` -> `Copy Log`, paste the log back.
+3. Report Settings > General > iPhone Storage free space.
+4. What the log will tell: whether `mkdir` / `open` of
+   `.../contentcache/Compulsory/ios/fileinfo` or the temp file failed and
+   with which errno; whether `write` returned short/error and at which byte
+   count; `statfs` free space at failure time; `rename`/`unlink` failures; or
+   no FS failure at all (pure managed exception path).
+
+Lesson: the error token comes from a catch-all mapper, so it cannot name the
+failing syscall. Instrument the boundary and read the errno instead of
+guessing from the error name.

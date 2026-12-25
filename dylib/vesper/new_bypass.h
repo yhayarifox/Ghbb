@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 void bsr_runtime_init(void);
+const char *bs_diag_log_path(void);
 
 #ifdef __cplusplus
 }

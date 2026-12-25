@@ -47,6 +47,7 @@ ImFont* pixel_big = {};
 ImFont* pixel_smol = {};
 #include "Helper/Obfuscate.h"
 #import "Helper/Hooks.h"
+#import "new_bypass.h"
 #import "IMGUI/zzz.h"
 #include <OpenGLES/ES2/gl.h>
 #include <OpenGLES/ES2/glext.h>
@@ -68,6 +69,25 @@ int FUNC_TELEKILL(void *instance) {
 }
 bool func_telekill = false;
 bool telekillState = false;
+
+// Tail of Documents/bs_diag.log for the on-device Diag tab (BUG-032 build).
+static std::string bs_diag_tail(size_t max_bytes) {
+    const char *p = bs_diag_log_path();
+    if (!p || !p[0]) return std::string("bs_diag: log path unavailable");
+    NSString *path = [NSString stringWithUTF8String:p];
+    if (!path) return std::string("bs_diag: bad log path");
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) return std::string("bs_diag: no log yet");
+    NSUInteger n = data.length;
+    NSUInteger start = n > (NSUInteger)max_bytes ? n - (NSUInteger)max_bytes : 0;
+    if (start > 0) {
+        const char *bytes = (const char *)data.bytes;
+        while (start < n && bytes[start] != '\n') start++;
+        if (start < n) start++;
+    }
+    NSData *slice = [data subdataWithRange:NSMakeRange(start, n - start)];
+    return std::string((const char *)slice.bytes, (size_t)slice.length);
+}
 
 
 
@@ -1562,6 +1582,33 @@ if (ImGui::Button(ENCRYPT("Fix Login"), ImVec2(120, 30)))
 
     ImGui::EndTabItem();
 }
+                if (ImGui::BeginTabItem("Diag"))
+                {
+                    static std::string diag_text;
+                    static double diag_refresh = 0.0;
+                    double diag_now = ImGui::GetTime();
+                    if (diag_text.empty() || diag_now - diag_refresh > 2.0) {
+                        diag_text = bs_diag_tail(12000);
+                        diag_refresh = diag_now;
+                    }
+                    if (ImGui::Button("Refresh", ImVec2(90, 28))) {
+                        diag_text = bs_diag_tail(12000);
+                        diag_refresh = ImGui::GetTime();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Copy Log", ImVec2(110, 28))) {
+                        NSString *logText = [NSString stringWithUTF8String:diag_text.c_str()];
+                        UIPasteboard.generalPasteboard.string = logText ?: @"";
+                    }
+                    ImGui::SameLine();
+                    ImGui::Text("%u B", (unsigned)diag_text.size());
+                    ImGui::BeginChild("diag_scroll", ImVec2(0, 120), true);
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextUnformatted(diag_text.c_str());
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndChild();
+                    ImGui::EndTabItem();
+                }
                 ImGui::EndTabBar();
             }
 
