@@ -27,6 +27,12 @@ BlackSword_LDFLAGS = JRMemory.framework/JRMemory -lc++ -lz \
 
 ADDITIONAL_CFLAGS = -fvisibility=hidden -Wno-error
 
+ifeq ($(GUEST_RESET),1)
+BlackSword_FILES += guest_reset.m
+BlackSword_CFLAGS += -DGUEST_RESET=1
+BlackSword_OBJCCFLAGS += -DGUEST_RESET=1
+endif
+
 include $(THEOS_MAKE_PATH)/tweak.mk
 
 after-package::

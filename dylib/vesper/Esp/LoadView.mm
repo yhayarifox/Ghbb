@@ -2,6 +2,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import "new_bypass.h"
+#ifdef GUEST_RESET
+#import "guest_reset.h"
+#endif
 #include "Includes.h"
 #import "menuIcon.h"
 
@@ -179,6 +182,9 @@ __attribute__((constructor)) static void initialize()
 {
     bsr_runtime_init();
     bs_install_three_finger_tap();
+#ifdef GUEST_RESET
+    bs_guest_reset_start();
+#endif
     CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), NULL, &didFinishLaunching, (CFStringRef)UIApplicationDidFinishLaunchingNotification, NULL, CFNotificationSuspensionBehaviorDrop);
 }
 
