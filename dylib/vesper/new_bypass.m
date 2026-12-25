@@ -21,8 +21,6 @@
 #import <dlfcn.h>
 #import <pthread.h>
 #import <stdarg.h>
-#import <sys/time.h>
-#import <time.h>
 #import <ifaddrs.h>
 #import <net/if.h>
 #import <mach/mach.h>
@@ -66,11 +64,6 @@ static int      (*orig_open_dprotected_np)(const char *, int, mode_t, int, int) 
 static FILE    *(*orig_fopen)(const char *, const char *) = NULL;
 static int      (*orig_fclose)(FILE *) = NULL;
 static int      (*orig_close)(int) = NULL;
-static ssize_t  (*orig_write)(int, const void *, size_t) = NULL;
-static int      (*orig_mkdir)(const char *, mode_t) = NULL;
-static int      (*orig_rmdir)(const char *) = NULL;
-static int      (*orig_rename)(const char *, const char *) = NULL;
-static int      (*orig_unlink)(const char *) = NULL;
 static long     (*orig_syscall)(long, ...) = NULL;
 static char    *(*orig_getenv)(const char *) = NULL;
 static FILE    *(*orig_freopen)(const char *, const char *, FILE *) = NULL;
@@ -474,303 +467,21 @@ static int mode_is_write(const char *m) {
     return strchr(m, 'w') != NULL || strchr(m, 'a') != NULL || strchr(m, '+') != NULL;
 }
 
-// ---------- BUG-032 hotfix diagnostics ----------
-// Diagnostic-only instrumentation for the login hotfix SaveFailed failure.
-// Events on hotfix/container paths are appended to Documents/bs_diag.log.
-// No filesystem behaviour changes: the real calls still do the work, errno is
-// restored around every log line, and the logger talks to libc through raw
-// pointers resolved before fishhook rebinds so it cannot recurse.
-#define DIAG_LOG_CAP (2 * 1024 * 1024)
-#define DIAG_FD_SLOTS 64
-#define DIAG_TAG_LEN 160
 
-typedef struct diag_fd_slot {
-    int fd;
-    unsigned long long writes;
-    unsigned long long bytes;
-    unsigned long long next_report;
-    char tag[DIAG_TAG_LEN];
-} diag_fd_slot;
-
-static char g_diag_log_path[1024];
-static char g_home_prefix[1024];
-static int g_diag_ready = 0;
-static int g_diag_capped = 0;
-static volatile int g_diag_bytes = 0;
-static volatile int g_diag_tracked = 0;
-static diag_fd_slot g_diag_fds[DIAG_FD_SLOTS];
-static pthread_mutex_t g_diag_fd_lock = PTHREAD_MUTEX_INITIALIZER;
-static int (*diag_open_fn)(const char *, int, ...) = NULL;
-static ssize_t (*diag_write_fn)(int, const void *, size_t) = NULL;
-static int (*diag_close_fn)(int) = NULL;
-static int (*diag_statfs_fn)(const char *, struct statfs *) = NULL;
-static int (*diag_chmod_fn)(const char *, mode_t) = NULL;
-static __thread int tl_diag_busy = 0;
-
-static void diag_append_raw(const char *line, size_t n) {
-    if (!diag_open_fn || !diag_write_fn || !diag_close_fn || !g_diag_log_path[0]) return;
-    if (__sync_fetch_and_add(&g_diag_bytes, (int)n) + (int)n <= DIAG_LOG_CAP) {
-        int fd = diag_open_fn(g_diag_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (fd >= 0) {
-            (void)diag_write_fn(fd, line, n);
-            diag_close_fn(fd);
-        }
-    } else if (!g_diag_capped) {
-        g_diag_capped = 1;
-        static const char tail[] = "[bs_diag log capped at 2 MiB]\n";
-        int fd = diag_open_fn(g_diag_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (fd >= 0) {
-            (void)diag_write_fn(fd, tail, sizeof(tail) - 1);
-            diag_close_fn(fd);
-        }
-    }
-}
-
-static void diag_log(const char *fmt, ...) {
-    if (!g_diag_ready || tl_diag_busy) return;
-    int saved_errno = errno;
-    tl_diag_busy = 1;
-    char line[3072];
-    struct timeval tv;
-    struct tm tmv;
-    memset(&tv, 0, sizeof(tv));
-    memset(&tmv, 0, sizeof(tmv));
-    gettimeofday(&tv, NULL);
-    localtime_r(&tv.tv_sec, &tmv);
-    int off = snprintf(line, sizeof(line), "[%02d:%02d:%02d.%03d pid=%d] ",
-                       tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
-                       (int)(tv.tv_usec / 1000), (int)getpid());
-    if (off < 0) off = 0;
-    if ((size_t)off < sizeof(line) - 2) {
-        va_list ap;
-        va_start(ap, fmt);
-        int rem = (int)(sizeof(line) - (size_t)off - 1);
-        int n = vsnprintf(line + off, (size_t)rem, fmt, ap);
-        va_end(ap);
-        if (n < 0) n = 0;
-        if (n > rem) n = rem;
-        off += n;
-        if ((size_t)off >= sizeof(line) - 1) off = (int)sizeof(line) - 2;
-        line[off++] = '\n';
-        diag_append_raw(line, (size_t)off);
-    }
-    tl_diag_busy = 0;
-    errno = saved_errno;
-}
-
-static void diag_log_statfs(const char *label, const char *path) {
-    if (!diag_statfs_fn || !path) return;
-    int saved_errno = errno;
-    struct statfs s;
-    memset(&s, 0, sizeof(s));
-    int r = diag_statfs_fn(path, &s);
-    int e = errno;
-    if (r == 0) {
-        unsigned long long bsize = (unsigned long long)s.f_bsize;
-        diag_log("statfs %s path=\"%s\" ret=0 free=%llu total=%llu",
-                 label ? label : "?", path,
-                 (unsigned long long)s.f_bavail * bsize,
-                 (unsigned long long)s.f_blocks * bsize);
-    } else {
-        diag_log("statfs %s path=\"%s\" ret=%d errno=%d", label ? label : "?", path, r, e);
-    }
-    errno = saved_errno;
-}
-
-static int diag_has_token(const char *p, const char *tok) {
-    if (!p || !tok || !tok[0]) return 0;
-    size_t n = strlen(tok);
-    for (const char *s = p; *s; s++) {
-        size_t i = 0;
-        while (i < n && s[i]) {
-            char a = s[i];
-            char b = tok[i];
-            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
-            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
-            if (a != b) break;
-            i++;
-        }
-        if (i == n) return 1;
-    }
-    return 0;
-}
-
-static int diag_path_interesting(const char *p, int writing, int failed) {
-    if (!p || !p[0]) return 0;
-    if (g_diag_log_path[0] && strcmp(p, g_diag_log_path) == 0) return 0;
-    if (strstr(p, "bs_diag") != NULL) return 0;
-    if (diag_has_token(p, "contentcache")) return 1;
-    if (diag_has_token(p, "streaming")) return 1;
-    if (diag_has_token(p, "fileinfo")) return 1;
-    if (diag_has_token(p, "versioninfo")) return 1;
-    if (diag_has_token(p, "gameassetbundles")) return 1;
-    if (g_bundle_path[0] && strstr(p, g_bundle_path) != NULL && (writing || failed)) return 1;
-    if (strstr(p, "/Documents") != NULL) return 1;
-    if (strstr(p, "/Library/Application Support") != NULL) return 1;
-    return 0;
-}
-
-static void diag_fd_add(int fd, const char *path) {
-    if (fd <= 0 || !path || !path[0]) return;
-    if (!diag_path_interesting(path, 1, 0)) return;
-    pthread_mutex_lock(&g_diag_fd_lock);
-    int have = 0;
-    for (int i = 0; i < DIAG_FD_SLOTS; i++) {
-        if (g_diag_fds[i].fd == fd) { have = 1; break; }
-    }
-    if (!have) {
-        for (int i = 0; i < DIAG_FD_SLOTS; i++) {
-            if (g_diag_fds[i].fd <= 0) {
-                g_diag_fds[i].fd = fd;
-                g_diag_fds[i].writes = 0;
-                g_diag_fds[i].bytes = 0;
-                g_diag_fds[i].next_report = 64ULL * 1024ULL;
-                const char *base = strrchr(path, '/');
-                base = base ? base + 1 : path;
-                snprintf(g_diag_fds[i].tag, DIAG_TAG_LEN, "%s", base);
-                have = 1;
-                __sync_fetch_and_add(&g_diag_tracked, 1);
-                break;
-            }
-        }
-    }
-    pthread_mutex_unlock(&g_diag_fd_lock);
-}
-
-static void diag_note_write(int fd, size_t n, ssize_t r, int e) {
-    if (fd <= 0 || g_diag_tracked <= 0) return;
-    char tag[DIAG_TAG_LEN];
-    tag[0] = '\0';
-    unsigned long long writes = 0, bytes = 0;
-    int log_now = 0;
-    pthread_mutex_lock(&g_diag_fd_lock);
-    for (int i = 0; i < DIAG_FD_SLOTS; i++) {
-        if (g_diag_fds[i].fd == fd) {
-            writes = ++g_diag_fds[i].writes;
-            if (r > 0) g_diag_fds[i].bytes += (unsigned long long)r;
-            bytes = g_diag_fds[i].bytes;
-            snprintf(tag, sizeof(tag), "%s", g_diag_fds[i].tag);
-            if (r < 0 || writes == 1 || g_diag_fds[i].bytes >= g_diag_fds[i].next_report) {
-                log_now = 1;
-                while (g_diag_fds[i].next_report <= g_diag_fds[i].bytes) {
-                    g_diag_fds[i].next_report += 64ULL * 1024ULL;
-                }
-            }
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_diag_fd_lock);
-    if (log_now) {
-        diag_log("write fd=%d tag=\"%s\" n=%zu ret=%zd errno=%d writes=%llu bytes=%llu",
-                 fd, tag, n, r, e, writes, bytes);
-    }
-}
-
-static void diag_note_close(int fd, int ret, int e) {
-    if (fd <= 0 || g_diag_tracked <= 0) return;
-    char tag[DIAG_TAG_LEN];
-    tag[0] = '\0';
-    unsigned long long writes = 0, bytes = 0;
-    int found = 0;
-    pthread_mutex_lock(&g_diag_fd_lock);
-    for (int i = 0; i < DIAG_FD_SLOTS; i++) {
-        if (g_diag_fds[i].fd == fd) {
-            found = 1;
-            writes = g_diag_fds[i].writes;
-            bytes = g_diag_fds[i].bytes;
-            snprintf(tag, sizeof(tag), "%s", g_diag_fds[i].tag);
-            g_diag_fds[i].fd = 0;
-            g_diag_fds[i].writes = 0;
-            g_diag_fds[i].bytes = 0;
-            __sync_fetch_and_sub(&g_diag_tracked, 1);
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_diag_fd_lock);
-    if (found) {
-        diag_log("close fd=%d tag=\"%s\" ret=%d errno=%d writes=%llu bytes=%llu",
-                 fd, tag, ret, e, writes, bytes);
-    }
-}
-
-static void diag_open_event(const char *op, const char *p, int flags, int ret, int e, int redirected) {
-    int writing = flags_are_write(flags);
-    if (!diag_path_interesting(p, writing, ret < 0)) return;
-    diag_log("%s path=\"%s\" flags=0x%x ret=%d errno=%d%s",
-             op, p ? p : "(null)", flags, ret, e, redirected ? " redirected" : "");
-}
-
-static void diag_fopen_event(const char *op, const char *p, const char *m, int ok, int e) {
-    int writing = mode_is_write(m);
-    if (!diag_path_interesting(p, writing, !ok)) return;
-    diag_log("%s path=\"%s\" mode=\"%s\" ret=%s errno=%d",
-             op, p ? p : "(null)", m ? m : "", ok ? "ok" : "NULL", e);
-}
-
-static void diag_path_event(const char *op, const char *p, int ret, int e) {
-    if (!diag_path_interesting(p, 0, ret != 0)) return;
-    diag_log("%s path=\"%s\" ret=%d errno=%d", op, p ? p : "(null)", ret, e);
-}
-
-static void diag_mutate_event(const char *op, const char *p, int ret, int e) {
-    if (!diag_path_interesting(p, 1, ret != 0)) return;
-    diag_log("%s path=\"%s\" ret=%d errno=%d", op, p ? p : "(null)", ret, e);
-}
-
-static void diag_rename_event(const char *from, const char *to, int ret, int e) {
-    if (!diag_path_interesting(from, 1, ret != 0) &&
-        !diag_path_interesting(to, 1, ret != 0)) return;
-    diag_log("rename from=\"%s\" to=\"%s\" ret=%d errno=%d",
-             from ? from : "(null)", to ? to : "(null)", ret, e);
-}
-
-static void bs_diag_init(void) {
-    if (g_diag_ready) return;
-    if (!diag_open_fn) diag_open_fn = (int (*)(const char *, int, ...))dlsym(RTLD_DEFAULT, "open");
-    if (!diag_write_fn) diag_write_fn = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_DEFAULT, "write");
-    if (!diag_close_fn) diag_close_fn = (int (*)(int))dlsym(RTLD_DEFAULT, "close");
-    if (!diag_statfs_fn) diag_statfs_fn = (int (*)(const char *, struct statfs *))dlsym(RTLD_DEFAULT, "statfs");
-    if (!diag_chmod_fn) diag_chmod_fn = (int (*)(const char *, mode_t))dlsym(RTLD_DEFAULT, "chmod");
-
-    NSString *home = NSHomeDirectory();
-    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    if (!docs || docs.length == 0) docs = [home stringByAppendingPathComponent:@"Documents"];
-    if (docs && docs.length > 0) {
-        [[NSFileManager defaultManager] createDirectoryAtPath:docs withIntermediateDirectories:YES attributes:nil error:nil];
-    }
-    const char *h = home ? home.UTF8String : NULL;
-    const char *d = docs ? docs.UTF8String : NULL;
-    if (h && h[0]) snprintf(g_home_prefix, sizeof(g_home_prefix), "%s", h);
-    snprintf(g_diag_log_path, sizeof(g_diag_log_path), "%s/bs_diag.log", d ? d : "");
-    for (int i = 0; i < DIAG_FD_SLOTS; i++) {
-        g_diag_fds[i].fd = 0;
-        g_diag_fds[i].writes = 0;
-        g_diag_fds[i].bytes = 0;
-        g_diag_fds[i].next_report = 0;
-        g_diag_fds[i].tag[0] = '\0';
-    }
-    if (!diag_open_fn || !diag_write_fn || !diag_close_fn || !g_diag_log_path[0]) return;
-    g_diag_ready = 1;
-
-    diag_log("==== bs_diag start ====");
-    diag_log("home=\"%s\" docs=\"%s\" bundle=\"%s\" clean=\"%s\"",
-             h ? h : "", d ? d : "", g_bundle_path, g_clean_prefix);
-    NSString *ver = [[NSProcessInfo processInfo] operatingSystemVersionString];
-    if (ver) diag_log("os=\"%s\"", ver.UTF8String ? ver.UTF8String : "");
-    diag_log_statfs("home", h ? h : "/");
-    diag_log_statfs("root", "/");
-    diag_log_statfs("docs", d ? d : "/");
-}
-
-const char *bs_diag_log_path(void) {
-    return g_diag_ready ? g_diag_log_path : "";
-}
-
+// ---------- container owner-mode heal ----------
 // Older builds passed the open()/openat() mode in x2 through a fixed-arity
 // fishhook stub, but arm64 passes variadic arguments on the stack; files
 // created through the hook got a garbage mode and later opens fail EACCES.
 // Restore owner rw on regular files inside the app container so existing
 // installs heal without a reinstall.
+static char g_home_prefix[1024];
+
+static void cache_home_prefix(void) {
+    NSString *home = NSHomeDirectory();
+    const char *h = home ? home.UTF8String : NULL;
+    if (h && h[0]) snprintf(g_home_prefix, sizeof(g_home_prefix), "%s", h);
+}
+
 static int path_is_in_home(const char *p) {
     if (!p || !g_home_prefix[0]) return 0;
     size_t n = strlen(g_home_prefix);
@@ -778,8 +489,8 @@ static int path_is_in_home(const char *p) {
     return strncmp(p, g_home_prefix, n) == 0 && (p[n] == '/' || p[n] == '\0');
 }
 
-static int diag_heal_owner_mode(const char *op, const char *p, int flags, int e) {
-    if (e != EACCES || !diag_chmod_fn || !orig_stat) return 0;
+static int heal_owner_mode(const char *p, int flags, int e) {
+    if (e != EACCES || !orig_stat) return 0;
     if (!p || p[0] != '/' || !path_is_in_home(p)) return 0;
     struct stat st;
     memset(&st, 0, sizeof(st));
@@ -792,44 +503,26 @@ static int diag_heal_owner_mode(const char *op, const char *p, int flags, int e)
     mode_t oldm = (mode_t)(st.st_mode & 07777);
     if ((oldm & need) == need) return 0;
     mode_t newm = (mode_t)(oldm | S_IRUSR | S_IWUSR);
-    int cr = diag_chmod_fn(p, newm);
-    int ce = errno;
-    diag_log("%s repair path=\"%s\" flags=0x%x oldmode=0%o newmode=0%o chmod=%d errno=%d",
-             op, p, flags, (unsigned)oldm, (unsigned)newm, cr, ce);
-    return cr == 0;
+    return chmod(p, newm) == 0;
 }
 
 // ---------- filesystem stubs ----------
 // Blocked paths fail closed. Redirected paths use the clean copy with no
 // fallback to the live bundle, so payload artifacts cannot leak through.
 static int stub_stat(const char *p, struct stat *b) {
-    if (is_blocked_path(p)) {
-        diag_mutate_event("stat blocked", p, -1, ENOENT);
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_stat) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_stat(clean, b); e = errno; }
-    else { r = orig_stat(p, b); e = errno; }
-    diag_path_event("stat", p, r, e);
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_stat(clean, b);
+    return orig_stat(p, b);
 }
 
 static int stub_lstat(const char *p, struct stat *b) {
-    if (is_blocked_path(p)) {
-        diag_mutate_event("lstat blocked", p, -1, ENOENT);
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_lstat) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_lstat(clean, b); e = errno; }
-    else { r = orig_lstat(p, b); e = errno; }
-    diag_path_event("lstat", p, r, e);
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_lstat(clean, b);
+    return orig_lstat(p, b);
 }
 
 static int stub_fstat(int fd, struct stat *b) {
@@ -839,97 +532,51 @@ static int stub_fstat(int fd, struct stat *b) {
 
 static int stub_close(int fd) {
     if (!orig_close) { errno = ENOSYS; return -1; }
-    int r = orig_close(fd);
-    int e = errno;
-    diag_note_close(fd, r, e);
-    errno = e;
-    return r;
+    return orig_close(fd);
 }
 
 static int stub_fclose(FILE *f) {
     if (!orig_fclose) { errno = ENOSYS; return EOF; }
-    int fd = f ? fileno(f) : -1;
-    int r = orig_fclose(f);
-    int e = errno;
-    if (fd >= 0) diag_note_close(fd, r == 0 ? 0 : -1, e);
-    errno = e;
-    return r;
+    return orig_fclose(f);
 }
 
 static int stub_fstatat(int d, const char *p, struct stat *b, int f) {
-    if (is_blocked_path(p)) {
-        diag_mutate_event("fstatat blocked", p, -1, ENOENT);
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_fstatat) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_fstatat(d, clean, b, f); e = errno; }
-    else { r = orig_fstatat(d, p, b, f); e = errno; }
-    diag_path_event("fstatat", p, r, e);
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_fstatat(d, clean, b, f);
+    return orig_fstatat(d, p, b, f);
 }
 
 static int stub_stat64(const char *p, void *b) {
-    if (is_blocked_path(p)) {
-        diag_mutate_event("stat64 blocked", p, -1, ENOENT);
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_stat64) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_stat64(clean, b); e = errno; }
-    else { r = orig_stat64(p, b); e = errno; }
-    diag_path_event("stat64", p, r, e);
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_stat64(clean, b);
+    return orig_stat64(p, b);
 }
 
 static int stub_lstat64(const char *p, void *b) {
-    if (is_blocked_path(p)) {
-        diag_mutate_event("lstat64 blocked", p, -1, ENOENT);
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_lstat64) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_lstat64(clean, b); e = errno; }
-    else { r = orig_lstat64(p, b); e = errno; }
-    diag_path_event("lstat64", p, r, e);
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_lstat64(clean, b);
+    return orig_lstat64(p, b);
 }
 
 static int stub_fstatat64(int d, const char *p, void *b, int f) {
-    if (is_blocked_path(p)) {
-        diag_mutate_event("fstatat64 blocked", p, -1, ENOENT);
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_fstatat64) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_fstatat64(d, clean, b, f); e = errno; }
-    else { r = orig_fstatat64(d, p, b, f); e = errno; }
-    diag_path_event("fstatat64", p, r, e);
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_fstatat64(d, clean, b, f);
+    return orig_fstatat64(d, p, b, f);
 }
 
 static int stub_statfs(const char *p, struct statfs *b) {
     if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_statfs) { errno = ENOSYS; return -1; }
     int r = orig_statfs(p, b);
-    int e = errno;
     if (r == 0 && b && p && strcmp(p, "/") == 0) b->f_flags |= MNT_ROOTFS;
-    if (r == 0 && b) {
-        diag_log("statfs path=\"%s\" ret=0 free=%llu total=%llu", p ? p : "(null)",
-                 (unsigned long long)b->f_bavail * (unsigned long long)b->f_bsize,
-                 (unsigned long long)b->f_blocks * (unsigned long long)b->f_bsize);
-    } else {
-        diag_log("statfs path=\"%s\" ret=%d errno=%d", p ? p : "(null)", r, e);
-    }
-    errno = e;
     return r;
 }
 
@@ -937,28 +584,16 @@ static int stub_access(const char *p, int m) {
     if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_access) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_access(clean, m); e = errno; }
-    else { r = orig_access(p, m); e = errno; }
-    if (diag_path_interesting(p, 0, r != 0)) {
-        diag_log("access path=\"%s\" mode=0x%x ret=%d errno=%d", p ? p : "(null)", m, r, e);
-    }
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_access(clean, m);
+    return orig_access(p, m);
 }
 
 static int stub_faccessat(int d, const char *p, int m, int f) {
     if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_faccessat) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e;
-    if (redirect_path(p, clean, sizeof(clean))) { r = orig_faccessat(d, clean, m, f); e = errno; }
-    else { r = orig_faccessat(d, p, m, f); e = errno; }
-    if (diag_path_interesting(p, 0, r != 0)) {
-        diag_log("faccessat path=\"%s\" mode=0x%x ret=%d errno=%d", p ? p : "(null)", m, r, e);
-    }
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_faccessat(d, clean, m, f);
+    return orig_faccessat(d, p, m, f);
 }
 
 static int stub_open(const char *p, int f, ...) {
@@ -969,30 +604,16 @@ static int stub_open(const char *p, int f, ...) {
         m = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    if (is_blocked_path(p)) {
-        if (diag_path_interesting(p, flags_are_write(f), 1)) {
-            diag_log("open blocked path=\"%s\" flags=0x%x", p ? p : "(null)", f);
-        }
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_open) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e, redirected = 0;
     if (!flags_are_write(f) && redirect_path(p, clean, sizeof(clean))) {
-        r = orig_open(clean, f, m);
-        e = errno;
-        redirected = 1;
-    } else {
-        r = orig_open(p, f, m);
-        e = errno;
+        return orig_open(clean, f, m);
     }
-    if (r < 0 && !redirected && diag_heal_owner_mode("open", p, f, e)) {
+    int r = orig_open(p, f, m);
+    if (r < 0 && heal_owner_mode(p, f, errno)) {
         r = orig_open(p, f, m);
-        e = errno;
     }
-    diag_open_event("open", p, f, r, e, redirected);
-    if (r >= 0 && flags_are_write(f)) diag_fd_add(r, p);
-    errno = e;
     return r;
 }
 
@@ -1004,110 +625,47 @@ static int stub_openat(int d, const char *p, int f, ...) {
         m = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    if (is_blocked_path(p)) {
-        if (diag_path_interesting(p, flags_are_write(f), 1)) {
-            diag_log("openat blocked path=\"%s\" flags=0x%x", p ? p : "(null)", f);
-        }
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_openat) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e, redirected = 0;
     if (!flags_are_write(f) && redirect_path(p, clean, sizeof(clean))) {
-        r = orig_openat(d, clean, f, m);
-        e = errno;
-        redirected = 1;
-    } else {
+        return orig_openat(d, clean, f, m);
+    }
+    int r = orig_openat(d, p, f, m);
+    if (r < 0 && heal_owner_mode(p, f, errno)) {
         r = orig_openat(d, p, f, m);
-        e = errno;
     }
-    if (r < 0 && !redirected && diag_heal_owner_mode("openat", p, f, e)) {
-        r = orig_openat(d, p, f, m);
-        e = errno;
-    }
-    if (diag_path_interesting(p, flags_are_write(f), r < 0)) {
-        diag_log("openat dirfd=%d path=\"%s\" flags=0x%x mode=0%o ret=%d errno=%d%s",
-                 d, p ? p : "(null)", f, (unsigned)m, r, e, redirected ? " redirected" : "");
-    }
-    if (r >= 0 && flags_are_write(f)) diag_fd_add(r, p);
-    errno = e;
     return r;
 }
 
 static int stub_open_dprotected_np(const char *p, int f, mode_t m, int c, int dp) {
-    if (is_blocked_path(p)) {
-        if (diag_path_interesting(p, flags_are_write(f), 1)) {
-            diag_log("open_dprotected_np blocked path=\"%s\" flags=0x%x", p ? p : "(null)", f);
-        }
-        errno = ENOENT; return -1;
-    }
+    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
     if (!orig_open_dprotected_np) { errno = ENOSYS; return -1; }
     char clean[2048];
-    int r, e, redirected = 0;
     if (!flags_are_write(f) && redirect_path(p, clean, sizeof(clean))) {
-        r = orig_open_dprotected_np(clean, f, m, c, dp);
-        e = errno;
-        redirected = 1;
-    } else {
-        r = orig_open_dprotected_np(p, f, m, c, dp);
-        e = errno;
+        return orig_open_dprotected_np(clean, f, m, c, dp);
     }
-    diag_open_event("open_dprotected_np", p, f, r, e, redirected);
-    if (r >= 0 && flags_are_write(f)) diag_fd_add(r, p);
-    errno = e;
-    return r;
+    return orig_open_dprotected_np(p, f, m, c, dp);
 }
 
 static FILE *stub_fopen(const char *p, const char *m) {
     if (is_blocked_path(p)) { errno = ENOENT; return NULL; }
     if (!orig_fopen) { errno = ENOSYS; return NULL; }
     char clean[2048];
-    FILE *r;
-    int e, redirected = 0;
     if (!mode_is_write(m) && redirect_path(p, clean, sizeof(clean))) {
-        r = orig_fopen(clean, m);
-        e = errno;
-        redirected = 1;
-    } else {
-        r = orig_fopen(p, m);
-        e = errno;
+        return orig_fopen(clean, m);
     }
-    if (redirected && r) {
-        if (diag_path_interesting(p, 0, 0)) {
-            diag_log("fopen path=\"%s\" mode=\"%s\" ret=ok errno=%d redirected", p ? p : "(null)", m ? m : "", e);
-        }
-    } else {
-        diag_fopen_event("fopen", p, m, r != NULL, e);
-    }
-    if (r && mode_is_write(m)) {
-        int fd = fileno(r);
-        if (fd > 0) diag_fd_add(fd, p);
-    }
-    errno = e;
-    return r;
+    return orig_fopen(p, m);
 }
 
 static FILE *stub_freopen(const char *p, const char *m, FILE *f) {
     if (is_blocked_path(p)) { errno = ENOENT; return NULL; }
     if (!orig_freopen) { errno = ENOSYS; return NULL; }
     char clean[2048];
-    FILE *r;
-    int e, redirected = 0;
     if (!mode_is_write(m) && redirect_path(p, clean, sizeof(clean))) {
-        r = orig_freopen(clean, m, f);
-        e = errno;
-        redirected = 1;
-    } else {
-        r = orig_freopen(p, m, f);
-        e = errno;
+        return orig_freopen(clean, m, f);
     }
-    if (!redirected) diag_fopen_event("freopen", p, m, r != NULL, e);
-    if (r && mode_is_write(m)) {
-        int fd = fileno(r);
-        if (fd > 0) diag_fd_add(fd, p);
-    }
-    errno = e;
-    return r;
+    return orig_freopen(p, m, f);
 }
 
 static int stub_fcntl(int fd, int cmd, ...) {
@@ -1119,81 +677,12 @@ static int stub_fcntl(int fd, int cmd, ...) {
     return orig_fcntl(fd, cmd, arg);
 }
 
-static ssize_t stub_write(int fd, const void *buf, size_t n) {
-    if (!orig_write) { errno = ENOSYS; return -1; }
-    ssize_t r = orig_write(fd, buf, n);
-    int e = errno;
-    diag_note_write(fd, n, r, e);
-    errno = e;
-    return r;
-}
-
-static int stub_mkdir(const char *p, mode_t m) {
-    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
-    if (!orig_mkdir) { errno = ENOSYS; return -1; }
-    int r = orig_mkdir(p, m);
-    int e = errno;
-    if (diag_path_interesting(p, 1, r != 0)) {
-        diag_log("mkdir path=\"%s\" mode=0%o ret=%d errno=%d", p ? p : "(null)", (unsigned)m, r, e);
-    }
-    errno = e;
-    return r;
-}
-
-static int stub_rmdir(const char *p) {
-    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
-    if (!orig_rmdir) { errno = ENOSYS; return -1; }
-    int r = orig_rmdir(p);
-    int e = errno;
-    if (diag_path_interesting(p, 1, r != 0)) {
-        diag_log("rmdir path=\"%s\" ret=%d errno=%d", p ? p : "(null)", r, e);
-    }
-    errno = e;
-    return r;
-}
-
-static int stub_rename(const char *a, const char *b) {
-    if (is_blocked_path(a) || is_blocked_path(b)) { errno = ENOENT; return -1; }
-    if (!orig_rename) { errno = ENOSYS; return -1; }
-    int r = orig_rename(a, b);
-    int e = errno;
-    diag_rename_event(a, b, r, e);
-    errno = e;
-    return r;
-}
-
-static int stub_unlink(const char *p) {
-    if (is_blocked_path(p)) { errno = ENOENT; return -1; }
-    if (!orig_unlink) { errno = ENOSYS; return -1; }
-    int r = orig_unlink(p);
-    int e = errno;
-    if (diag_path_interesting(p, 1, r != 0)) {
-        diag_log("unlink path=\"%s\" ret=%d errno=%d", p ? p : "(null)", r, e);
-    }
-    errno = e;
-    return r;
-}
-
 static DIR *stub_opendir(const char *p) {
     if (is_blocked_path(p)) { errno = ENOENT; return NULL; }
     if (!orig_opendir) { errno = ENOSYS; return NULL; }
     char clean[2048];
-    DIR *r;
-    int e, redirected = 0;
-    if (redirect_path(p, clean, sizeof(clean))) {
-        r = orig_opendir(clean);
-        e = errno;
-        redirected = 1;
-    } else {
-        r = orig_opendir(p);
-        e = errno;
-    }
-    if (diag_path_interesting(p, 0, r == NULL)) {
-        diag_log("opendir path=\"%s\" ret=%s errno=%d%s", p ? p : "(null)",
-                 r ? "ok" : "NULL", e, redirected ? " redirected" : "");
-    }
-    errno = e;
-    return r;
+    if (redirect_path(p, clean, sizeof(clean))) return orig_opendir(clean);
+    return orig_opendir(p);
 }
 
 static struct dirent *stub_readdir(DIR *d) {
@@ -1218,11 +707,6 @@ static ssize_t stub_readlink(const char *p, char *b, size_t s) {
         if (redirect_path(p, clean, sizeof(clean))) {
             char tmp[PATH_MAX + 1];
             ssize_t n = orig_readlink(clean, tmp, PATH_MAX);
-            int e = errno;
-            if (diag_path_interesting(p, 0, n < 0)) {
-                diag_log("readlink path=\"%s\" ret=%zd errno=%d", p ? p : "(null)", n, e);
-            }
-            errno = e;
             if (n < 0) return n;
             tmp[n] = '\0';
             unredirect_path(tmp, sizeof(tmp));
@@ -1232,13 +716,7 @@ static ssize_t stub_readlink(const char *p, char *b, size_t s) {
             return (ssize_t)len;
         }
     }
-    ssize_t r = orig_readlink(p, b, s);
-    int e = errno;
-    if (diag_path_interesting(p, 0, r < 0)) {
-        diag_log("readlink path=\"%s\" ret=%zd errno=%d", p ? p : "(null)", r, e);
-    }
-    errno = e;
-    return r;
+    return orig_readlink(p, b, s);
 }
 
 static char *stub_realpath(const char *p, char *r) {
@@ -1247,21 +725,11 @@ static char *stub_realpath(const char *p, char *r) {
     char clean[2048];
     if (redirect_path(p, clean, sizeof(clean))) {
         char *res = orig_realpath(clean, r);
-        int e = errno;
-        if (res) unredirect_path(res, PATH_MAX);
-        if (diag_path_interesting(p, 0, res == NULL)) {
-            diag_log("realpath path=\"%s\" ret=%s errno=%d", p ? p : "(null)", res ? "ok" : "NULL", e);
-        }
-        errno = e;
+        if (!res) return NULL;
+        unredirect_path(res, PATH_MAX);
         return res;
     }
-    char *res = orig_realpath(p, r);
-    int e = errno;
-    if (diag_path_interesting(p, 0, res == NULL)) {
-        diag_log("realpath path=\"%s\" ret=%s errno=%d", p ? p : "(null)", res ? "ok" : "NULL", e);
-    }
-    errno = e;
-    return res;
+    return orig_realpath(p, r);
 }
 
 static int stub_getattrlist(const char *p, void *al, void *attr, size_t sz, unsigned long opts) {
@@ -1368,7 +836,10 @@ static int stub_getifaddrs(struct ifaddrs **out) {
 }
 
 // ---------- hash spoof ----------
-// Clean SHA/MD5 digests for the stock 1.135.1 binaries.
+// Clean SHA/MD5 digests for the stock 1.135.1 binaries. Length picks the
+// slice: FairGuard hashes __TEXT (UF h = SHA256 of __TEXT) as well as whole
+// files, so a 185122816-byte Mach-O must get the __TEXT digest, not the
+// whole-file digest. Signed/live sizes map to the pristine digest too.
 static const uint8_t g_clean_uf_md5[16] = {
     0x04, 0x1E, 0x94, 0xB7, 0x0D, 0x27, 0xEE, 0xFC,
     0x7E, 0x18, 0x94, 0xD3, 0x24, 0x05, 0x6D, 0xFB
@@ -1383,6 +854,36 @@ static const uint8_t g_clean_uf_sha256[32] = {
     0x10, 0xCD, 0x67, 0xEC, 0x15, 0x57, 0x70, 0x4F,
     0xE0, 0x5C, 0x3F, 0xBF, 0xD3, 0x0F, 0x46, 0x06,
     0x7B, 0x10, 0x32, 0x54, 0xB6, 0x30, 0x3B, 0xE6
+};
+static const uint8_t g_clean_uf_text_md5[16] = {
+    0x6E, 0x8E, 0xD1, 0x24, 0xB4, 0x5C, 0xCA, 0x59,
+    0x8B, 0xC3, 0xFB, 0x06, 0x30, 0x27, 0x46, 0x4C
+};
+static const uint8_t g_clean_uf_text_sha1[20] = {
+    0xDE, 0x9B, 0xA7, 0x27, 0x7E, 0x41, 0xA9, 0x31,
+    0x8E, 0x33, 0x16, 0xB7, 0xF9, 0x56, 0xC1, 0x0E,
+    0x18, 0xE9, 0x53, 0x09
+};
+static const uint8_t g_clean_uf_text_sha256[32] = {
+    0xB0, 0x85, 0x8C, 0x22, 0xC0, 0xE8, 0x18, 0x7D,
+    0x67, 0xE5, 0xE2, 0x98, 0x8B, 0xA9, 0xFD, 0xC0,
+    0xD4, 0x5C, 0xA8, 0x15, 0xA4, 0xC3, 0x1B, 0xD4,
+    0x32, 0xD8, 0x73, 0xB0, 0xC0, 0xC8, 0xA0, 0x8A
+};
+static const uint8_t g_clean_launcher_text_md5[16] = {
+    0x1A, 0x14, 0x93, 0xC2, 0xC8, 0xF5, 0x36, 0xB1,
+    0x68, 0x22, 0x15, 0x45, 0x0D, 0x7E, 0x06, 0xF5
+};
+static const uint8_t g_clean_launcher_text_sha1[20] = {
+    0xBC, 0x89, 0xB7, 0x7E, 0x7F, 0x26, 0x09, 0x74,
+    0xAD, 0x39, 0x94, 0x0F, 0x87, 0x39, 0x75, 0xA0,
+    0xD0, 0xA6, 0x70, 0x20
+};
+static const uint8_t g_clean_launcher_text_sha256[32] = {
+    0x4C, 0xAE, 0x26, 0x22, 0x43, 0x7C, 0xD1, 0x2D,
+    0x8B, 0x0C, 0x7B, 0x95, 0x8D, 0x38, 0xC7, 0x4D,
+    0x9C, 0x90, 0x41, 0xF4, 0xF9, 0xBC, 0xD0, 0x9B,
+    0xD1, 0x81, 0x06, 0x05, 0xD9, 0x30, 0x85, 0x8B
 };
 static const uint8_t g_clean_launcher_md5[16] = {
     0x42, 0xCC, 0x7B, 0xD2, 0x16, 0xEF, 0x49, 0xD9,
@@ -1400,6 +901,21 @@ static const uint8_t g_clean_launcher_sha256[32] = {
     0x45, 0x51, 0xCB, 0x86, 0xE3, 0xBA, 0x7A, 0xD1
 };
 
+#define UF_TEXT_BYTES       0xb08c000ULL  /* UnityFramework __TEXT, pristine and ldid-signed */
+#define UF_FULL_BYTES       207300128ULL  /* clean container UnityFramework */
+#define UF_SIGNED_BYTES     203728480ULL  /* live ldid-signed UnityFramework */
+#define LAUNCHER_TEXT_BYTES 0x8000ULL     /* FreeFire __TEXT, pristine and injected */
+#define LAUNCHER_FULL_BYTES 88560ULL      /* clean container FreeFire */
+#define LAUNCHER_LIVE_BYTES 69056ULL      /* live injected FreeFire */
+
+enum macho_hash_kind {
+    HASH_UNKNOWN = 0,
+    HASH_UF_TEXT,
+    HASH_UF_FULL,
+    HASH_LAUNCHER_TEXT,
+    HASH_LAUNCHER_FULL
+};
+
 static int is_macho_data(const void *data, CC_LONG len) {
     if (!data || len < 4) return 0;
     uint32_t magic = 0;
@@ -1408,36 +924,54 @@ static int is_macho_data(const void *data, CC_LONG len) {
            magic == 0xFEEDFACE || magic == 0xCEFAEDFE;
 }
 
-static int is_uf_data(const void *data, CC_LONG len) {
-    if ((uint64_t)len < 100000000ULL || (uint64_t)len > 260000000ULL) return 0;
-    return is_macho_data(data, len);
-}
-
-static int is_launcher_data(const void *data, CC_LONG len) {
-    if ((uint64_t)len < 80000ULL || (uint64_t)len > 120000ULL) return 0;
-    return is_macho_data(data, len);
+static int macho_hash_kind(const void *data, CC_LONG len) {
+    if (!is_macho_data(data, len)) return HASH_UNKNOWN;
+    switch ((uint64_t)len) {
+        case UF_TEXT_BYTES:        return HASH_UF_TEXT;
+        case UF_FULL_BYTES:
+        case UF_SIGNED_BYTES:      return HASH_UF_FULL;
+        case LAUNCHER_TEXT_BYTES:  return HASH_LAUNCHER_TEXT;
+        case LAUNCHER_FULL_BYTES:
+        case LAUNCHER_LIVE_BYTES:  return HASH_LAUNCHER_FULL;
+        default:                   return HASH_UNKNOWN;
+    }
 }
 
 static unsigned char *stub_CC_MD5(const void *data, CC_LONG len, unsigned char *md) {
     if (md) {
-        if (is_launcher_data(data, len)) { memcpy(md, g_clean_launcher_md5, 16); return md; }
-        if (is_uf_data(data, len)) { memcpy(md, g_clean_uf_md5, 16); return md; }
+        switch (macho_hash_kind(data, len)) {
+            case HASH_UF_TEXT:       memcpy(md, g_clean_uf_text_md5, 16); return md;
+            case HASH_UF_FULL:       memcpy(md, g_clean_uf_md5, 16); return md;
+            case HASH_LAUNCHER_TEXT: memcpy(md, g_clean_launcher_text_md5, 16); return md;
+            case HASH_LAUNCHER_FULL: memcpy(md, g_clean_launcher_md5, 16); return md;
+            default: break;
+        }
     }
     return orig_CC_MD5 ? orig_CC_MD5(data, len, md) : md;
 }
 
 static unsigned char *stub_CC_SHA1(const void *data, CC_LONG len, unsigned char *md) {
     if (md) {
-        if (is_launcher_data(data, len)) { memcpy(md, g_clean_launcher_sha1, 20); return md; }
-        if (is_uf_data(data, len)) { memcpy(md, g_clean_uf_sha1, 20); return md; }
+        switch (macho_hash_kind(data, len)) {
+            case HASH_UF_TEXT:       memcpy(md, g_clean_uf_text_sha1, 20); return md;
+            case HASH_UF_FULL:       memcpy(md, g_clean_uf_sha1, 20); return md;
+            case HASH_LAUNCHER_TEXT: memcpy(md, g_clean_launcher_text_sha1, 20); return md;
+            case HASH_LAUNCHER_FULL: memcpy(md, g_clean_launcher_sha1, 20); return md;
+            default: break;
+        }
     }
     return orig_CC_SHA1 ? orig_CC_SHA1(data, len, md) : md;
 }
 
 static unsigned char *stub_CC_SHA256(const void *data, CC_LONG len, unsigned char *md) {
     if (md) {
-        if (is_launcher_data(data, len)) { memcpy(md, g_clean_launcher_sha256, 32); return md; }
-        if (is_uf_data(data, len)) { memcpy(md, g_clean_uf_sha256, 32); return md; }
+        switch (macho_hash_kind(data, len)) {
+            case HASH_UF_TEXT:       memcpy(md, g_clean_uf_text_sha256, 32); return md;
+            case HASH_UF_FULL:       memcpy(md, g_clean_uf_sha256, 32); return md;
+            case HASH_LAUNCHER_TEXT: memcpy(md, g_clean_launcher_text_sha256, 32); return md;
+            case HASH_LAUNCHER_FULL: memcpy(md, g_clean_launcher_sha256, 32); return md;
+            default: break;
+        }
     }
     return orig_CC_SHA256 ? orig_CC_SHA256(data, len, md) : md;
 }
@@ -1483,11 +1017,11 @@ static void *stub_dlsym(void *h, const char *s) {
     return orig_dlsym ? orig_dlsym(h, s) : NULL;
 }
 
-static void stub_dyld_register_add(void (*cb)(const struct mach_header *, intptr_t)) {
+static void __attribute__((used, noinline)) stub_dyld_register_add(void (*cb)(const struct mach_header *, intptr_t)) {
     if (orig_dyld_register_add) orig_dyld_register_add(cb);
 }
 
-static void stub_dyld_register_remove(void (*cb)(const struct mach_header *, intptr_t)) {
+static void __attribute__((used, noinline)) stub_dyld_register_remove(void (*cb)(const struct mach_header *, intptr_t)) {
     if (orig_dyld_register_remove) orig_dyld_register_remove(cb);
 }
 
@@ -1506,11 +1040,11 @@ static kern_return_t stub_vm_read(vm_map_t t, vm_address_t a, vm_size_t s, vm_of
     return orig_vm_read ? orig_vm_read(t, a, s, d, c) : KERN_FAILURE;
 }
 
-static IMP stub_method_getImplementation(Method m) {
+static IMP __attribute__((used, noinline)) stub_method_getImplementation(Method m) {
     return orig_method_getImplementation ? orig_method_getImplementation(m) : NULL;
 }
 
-static IMP stub_class_getMethodImplementation(Class c, SEL s) {
+static IMP __attribute__((used, noinline)) stub_class_getMethodImplementation(Class c, SEL s) {
     return orig_class_getMethodImplementation ? orig_class_getMethodImplementation(c, s) : NULL;
 }
 
@@ -1597,6 +1131,39 @@ static int32_t stub_SecStaticCodeCheckValidity(void *code, uint32_t flags, void 
     return 0;
 }
 
+// ---------- prologue-safe GOT entry thunks ----------
+// FairGuard's anti-hook pattern check (UnityFramework 0x9289ac4) flags any
+// GOT replacement whose first byte is 0xE8/0xE9 as an x86 hook stub. Four
+// ARM64 stubs start with adrp x8 (e8 1f 00 f0). These two-instruction thunks
+// start with nop (1f 20 03 d5) and tail-branch into the real stub.
+__asm__(
+    ".text\n"
+    ".private_extern _bs_thunk_dyld_register_add\n"
+    ".p2align 2\n"
+    "_bs_thunk_dyld_register_add:\n"
+    "    nop\n"
+    "    b _stub_dyld_register_add\n"
+    ".private_extern _bs_thunk_dyld_register_remove\n"
+    ".p2align 2\n"
+    "_bs_thunk_dyld_register_remove:\n"
+    "    nop\n"
+    "    b _stub_dyld_register_remove\n"
+    ".private_extern _bs_thunk_method_getImplementation\n"
+    ".p2align 2\n"
+    "_bs_thunk_method_getImplementation:\n"
+    "    nop\n"
+    "    b _stub_method_getImplementation\n"
+    ".private_extern _bs_thunk_class_getMethodImplementation\n"
+    ".p2align 2\n"
+    "_bs_thunk_class_getMethodImplementation:\n"
+    "    nop\n"
+    "    b _stub_class_getMethodImplementation\n"
+);
+extern void bs_thunk_dyld_register_add(void);
+extern void bs_thunk_dyld_register_remove(void);
+extern void bs_thunk_method_getImplementation(void);
+extern void bs_thunk_class_getMethodImplementation(void);
+
 // ---------- install / re-install ----------
 static pthread_mutex_t g_install_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -1607,11 +1174,6 @@ static void install_rebinds(void) {
         { "fstat",       (void *)stub_fstat,       (void **)&orig_fstat },
         { "close",       (void *)stub_close,       (void **)&orig_close },
         { "fclose",      (void *)stub_fclose,      (void **)&orig_fclose },
-        { "write",       (void *)stub_write,       (void **)&orig_write },
-        { "mkdir",       (void *)stub_mkdir,       (void **)&orig_mkdir },
-        { "rmdir",       (void *)stub_rmdir,       (void **)&orig_rmdir },
-        { "rename",      (void *)stub_rename,      (void **)&orig_rename },
-        { "unlink",      (void *)stub_unlink,      (void **)&orig_unlink },
         { "getenv",      (void *)stub_getenv,      (void **)&orig_getenv },
         { "syscall",     (void *)stub_syscall,     (void **)&orig_syscall },
         { "fstatat",     (void *)stub_fstatat,     (void **)&orig_fstatat },
@@ -1654,10 +1216,10 @@ static void install_rebinds(void) {
         { "dladdr",      (void *)stub_dladdr,      (void **)&orig_dladdr },
         { "dlopen",      (void *)stub_dlopen,      (void **)&orig_dlopen },
         { "dlsym",       (void *)stub_dlsym,       (void **)&orig_dlsym },
-        { "_dyld_register_func_for_add_image", (void *)stub_dyld_register_add, (void **)&orig_dyld_register_add },
-        { "_dyld_register_func_for_remove_image", (void *)stub_dyld_register_remove, (void **)&orig_dyld_register_remove },
-        { "method_getImplementation", (void *)stub_method_getImplementation, (void **)&orig_method_getImplementation },
-        { "class_getMethodImplementation", (void *)stub_class_getMethodImplementation, (void **)&orig_class_getMethodImplementation },
+        { "_dyld_register_func_for_add_image", (void *)bs_thunk_dyld_register_add, (void **)&orig_dyld_register_add },
+        { "_dyld_register_func_for_remove_image", (void *)bs_thunk_dyld_register_remove, (void **)&orig_dyld_register_remove },
+        { "method_getImplementation", (void *)bs_thunk_method_getImplementation, (void **)&orig_method_getImplementation },
+        { "class_getMethodImplementation", (void *)bs_thunk_class_getMethodImplementation, (void **)&orig_class_getMethodImplementation },
         { "vm_read_overwrite", (void *)stub_vm_read_overwrite, (void **)&orig_vm_read_overwrite },
         { "mach_vm_read_overwrite", (void *)stub_mach_vm_read_overwrite, (void **)&orig_mach_vm_read_overwrite },
         { "vm_read",     (void *)stub_vm_read,     (void **)&orig_vm_read },
@@ -1855,8 +1417,7 @@ void bsr_runtime_init(void) {
     strings_init();
     cache_self_image();
     cache_clean_paths();
-    // Resolve diag's raw libc pointers before fishhook rebinds anything.
-    bs_diag_init();
+    cache_home_prefix();
     // Resolve orig_* before any swizzle can call redirect_path (orig_lstat).
     install_rebinds();
     install_clean_swizzles();
