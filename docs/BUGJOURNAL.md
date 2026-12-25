@@ -679,3 +679,33 @@ GitHub Actions run).
 
 Lesson: in an ARC `.m` file, address-only comparisons of `id`/`Class`/`SEL`
 go through `__bridge void *`; `-fno-objc-arc` is not set here.
+
+---
+
+## BUG-027 — arm64 inline gates rejected named `.L` branch labels
+
+Manifest: GitHub Actions run 51737988026 (`build-ff-ipa.yml`, commit a8b44f3)
+failed compiling `hook/ff_gates.c`; `new_bypass.m` compiled clean.
+
+Evidence (`payload-log` artifact):
+```
+<inline asm>:7:1: error: conditional branch requires assembler-local label. '.Lff_lobby_pass' is external.
+<inline asm>:23:1: error: conditional branch requires assembler-local label. '.Lff_chat_pass' is external.
+<inline asm>:39:1: error: conditional branch requires assembler-local label. '.Lff_svc_send_pass' is external.
+<inline asm>:55:1: error: conditional branch requires assembler-local label. '.Lff_match_send_block' is external.
+<inline asm>:57:1: error: conditional branch requires assembler-local label. '.Lff_match_send_pass' is external.
+```
+
+Root cause: the LLVM integrated assembler for arm64 Mach-O does not accept
+dot-`L` prefixed labels as local targets for conditional branches inside a
+top-level `__asm__` block; it treats them as external symbols.
+
+Fix: replaced each named `.L*` branch target with numeric local labels
+(`1:` / `2:` with `b.ne 1f`, `b.eq 1f`, `b.ne 2f`). Branch distances and
+instruction replay are unchanged.
+
+Status: FIXED-UNVERIFIED (compile re-check only possible through the next
+GitHub Actions run).
+
+Lesson: in inline arm64 asm written for Clang/Mach-O, use numeric local labels
+for conditional branches; keep `.L` names out of asm strings.
