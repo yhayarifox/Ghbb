@@ -1044,3 +1044,11 @@ Next check on device:
 Lesson: the error token comes from a catch-all mapper, so it cannot name the
 failing syscall. Instrument the boundary and read the errno instead of
 guessing from the error name.
+
+Build record: commit `820899a` on `feat/injector-scaffold`; CI run
+`51814363548` green (payload job 1m28s, IPA job 1m20s); no warnings from
+`new_bypass.m`; `verify_ipa.py --deep --clean-copy --payload-name
+libFFRuntime.dylib` 29/29; undefined symbols system libraries only.
+Release `fixed-1.135.1-bug032` asset `FreeFire-BlackSword-1.135.1.ipa`,
+size 626145675 bytes, sha256
+`cea414bdd0095d4278a8c988ad69c694ca44194097f634d8a444b26615f7ac1e`.
