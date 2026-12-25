@@ -709,3 +709,67 @@ GitHub Actions run).
 
 Lesson: in inline arm64 asm written for Clang/Mach-O, use numeric local labels
 for conditional branches; keep `.L` names out of asm strings.
+
+---
+
+## BUG-028 — game crashes at launch: `online_cfg_get` was an undefined dynamic-lookup symbol
+
+Manifest: the hardened IPA installed on iPhone (iPhone13,2, iOS 27.2.1) closes
+within ~5 seconds of launch; crash report `FreeFire-2026-12-25-065104.ips`
+(pid 56757, build 2019121487, bundle `com.dts.freefireth.46A9F483YU`).
+
+Evidence:
+1. Crash report: exception `EXC_BAD_ACCESS` / `SIGKILL`,
+   `KERN_PROTECTION_FAILURE at 0x0`, `ktriageinfo`
+   `"VM - (arg = 0x0) Failed to fault in a page with execute permissions"`,
+   termination `CODESIGNING/Invalid Page` (`codeSigningFlags 0x22002305`,
+   category 3, trust 4). Triggered thread is the main thread:
+   `-[MTKView draw]` (MetalKit) -> `libFFRuntime.dylib+0x21CFC`
+   (`-[ImGuiDrawView drawInMTKView:]`) -> `libFFRuntime.dylib+0x13F54` -> `pc=0`.
+2. Disassembly of the payload (`libFFRuntime.dylib` from release
+   `hardened-1.135.1`): `0x13F34` is `game_sdk_t::init()` compiled from
+   `Helper/Hooks.h:291`. At `0x13F48` it loads `"GetHp"`
+   (`__cstring 0xd2dc7`), `0x13F50` calls stub `0x89728`, which does
+   `ldr x16, [GOT 0x130420]; br x16`; `0x13F54` tests `x0` and falls back to
+   `0x05B93E38`, then `0x13F64` calls `getRealOffset`. The GOT slot is
+   `_online_cfg_get`.
+3. Symbol table of the shipped payload lists `_online_cfg_get` with
+   `n_sect = 0` (undefined) — the only non-system undefined symbol besides
+   `_catch_mach_exception_raise*` (defined in `hook/mach_excServer.c`). The
+   Makefile links with `-Wl,-undefined,dynamic_lookup`, so dyld bound the slot
+   to 0; the first `bl` through it jumped to address 0 and iOS killed the
+   process.
+4. Root cause: `dylib/vesper/Helper/online_cfg.mm` (defines `online_cfg_get`,
+   `online_cfg_init`) was never listed in `BlackSword_FILES` in
+   `dylib/vesper/Makefile`. `Helper/Hooks.h:1` includes `online_cfg.h` and
+   every `getOffsetByName()` call in `game_sdk_t::init()` inlines a call to
+   `online_cfg_get()`. Missing since `5d01c80` introduced the file.
+5. The old `online_cfg.mm` could not simply be compiled as-is: it declared
+   twelve `extern bool` feature flags (`_aimsilent`, `_aimsilent2`,
+   `_aimsilentnew`, `_hitaimsilent`, `_fastReload`, `_fastRunSpeed`,
+   `_fastRunWithWeapon`, `_fastparachute`, `_enableBlood`, `_IgnoreBots`,
+   `_IgnoreKnocked`, `_OnlyVisibleEnemies`) that are defined nowhere in the
+   tree (they would become further NULL dynamic-lookup bindings), fetched a
+   third-party `config.json` from `raw.githubusercontent.com` with a HMAC key,
+   and wrote `[vesper]` `NSLog` lines that BUG-025 removed elsewhere. Nothing
+   calls `online_cfg_init()`.
+
+Root cause: the header declared an out-of-line function with no translation
+unit in the build, and `-undefined dynamic_lookup` turned that omission into
+a runtime NULL call instead of a link error.
+
+Fix:
+- `dylib/vesper/Makefile`: added `Helper/online_cfg.mm` to
+  `BlackSword_FILES`.
+- `dylib/vesper/Helper/online_cfg.mm`: reduced to a quiet, self-contained
+  implementation — `online_cfg_get()` returns 0 for every name (so
+  `getOffsetByName()` always takes the hardcoded 1.135.1 fallback RVA) and
+  `online_cfg_init()` returns false. No extern feature flags, no network
+  fetch, no HMAC key, no `[vesper]` logs.
+
+Status: FIXED-UNVERIFIED (rebuild + verifier + undefined-symbol audit on the
+CI artifact; not yet run on an iPhone).
+
+Lesson: with `-undefined dynamic_lookup`, any app symbol that is declared but
+missing from `BlackSword_FILES` links clean and kills the process on first
+call. Audit the built dylib's undefined symbol table every build.
