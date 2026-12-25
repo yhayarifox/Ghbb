@@ -1188,3 +1188,11 @@ Status: FIXED-UNVERIFIED (CI and device pending).
 Lesson: a passthrough overlay must veto the hit in the overlay window's
 `hitTest:withEvent:`, not only in its root view; `UIWindow` is itself the
 fallback hit-tested view and will swallow touches meant for windows below.
+
+Build record: commit `d06e1ff` on `feat/injector-scaffold`; CI run
+`51823212116` green (payload job 12m10s, IPA job 1m34s); no warnings from
+`LoadView.mm`; `verify_ipa.py --deep --clean-copy --payload-name
+libFFRuntime.dylib` 29/29; undefined symbols system libraries only.
+Release `fixed-1.135.1-bug034` asset `FreeFire-BlackSword-1.135.1.ipa`,
+size 626146516 bytes, sha256
+`36f1a032298cc88a86225ae0060a3432fcf4b769f553d0c8477cf51d2357e03f`.
