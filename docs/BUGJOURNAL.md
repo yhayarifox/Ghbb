@@ -1196,3 +1196,80 @@ libFFRuntime.dylib` 29/29; undefined symbols system libraries only.
 Release `fixed-1.135.1-bug034` asset `FreeFire-BlackSword-1.135.1.ipa`,
 size 626146516 bytes, sha256
 `36f1a032298cc88a86225ae0060a3432fcf4b769f553d0c8477cf51d2357e03f`.
+
+Dated addendum (2026-12-25, device verified): user installed
+`fixed-1.135.1-bug034` on iPhone13,2 / iOS 27.2.1; the game now responds to
+touches with the circle menu closed. BUG-034 is FIXED on device. At login on
+this build the account was immediately banned with reason `used modifier`
+before any cheat was used; that is tracked as BUG-035.
+
+---
+
+## BUG-035 - instant login ban ("used modifier") on `fixed-1.135.1-bug034`: FairGuard hash and GOT-prologue detection
+
+Date: 2026-12-25
+
+Manifest (user, iPhone13,2 / iOS 27.2.1): on `fixed-1.135.1-bug034` the
+game reaches the login screen and touches work, but the account is instantly
+banned at login with reason `used modifier` before any cheat is used.
+
+Evidence and analysis:
+- Free Fire 1.135.1 carries FairGuard natively inside UnityFramework.
+  `used modifier` is the local/serverside outcome of a FairGuard report
+  (`dataReportIosPv/create` + `CheckHackBehavior`), not proof that a cheat
+  feature ran.
+- Hash trigger: FairGuard reports `h` = SHA-256 of the UnityFramework
+  `__TEXT` slice (length `0xb08c000` = 185,122,816 bytes). The previous
+  `CC_MD5`/`CC_SHA1`/`CC_SHA256` hooks returned the whole clean file digest
+  for any Mach-O buffer in the 100-260 MB / 80-120 KB ranges. A
+  `0xb08c000`-byte `__TEXT` hash therefore got the whole-file digest instead
+  of the clean `__TEXT` digest, so the client reported a tampered hash at
+  login.
+- GOT-prologue trigger: FairGuard's checker at `0x9289ac4` flags a GOT target
+  whose first byte is `0xE8`/`0xE9` (or `0x68 ... 0xC3` / `0xB8 ... FF E0`).
+  In fn2 at `0x926d3c0` it checks the `method_getImplementation` slot
+  (`0xb08e578`, file offset `0xb08e578` in the clean UnityFramework); the replacement stub began with
+  `adrp x8` (`e8 1f 00 f0`), tripping the pattern and setting flag `0x400`.
+- ARM64 VM reproduction on the built dylibs: bug-034 fn1 clean, fn2 =
+  `0x400` (only `method_getImplementation` flagged); bug-035 fn1 clean, fn2
+  clean; 62/62 rebound stubs scanned with zero flagged prologues.
+
+Root cause: two independent FairGuard detections on the tampered client -
+wrong `__TEXT` length-to-digest mapping in the hash hooks, and an x86-hook
+pattern match on the `method_getImplementation` stub prologue.
+
+Fix (`fixed-1.135.1-bug035`):
+- `dylib/vesper/new_bypass.m`: hash spoof now discriminates by exact length
+  and Mach-O magic. `0xb08c000` -> clean UF `__TEXT` MD5/SHA1/SHA256;
+  `207300128`/`203728480` -> clean UF whole-file digests; `0x8000` -> clean
+  launcher `__TEXT` digests; `88560`/`69056` -> clean launcher whole-file
+  digests. Other buffers fall through to the real `CC_*` function.
+- `dylib/vesper/new_bypass.m`: top-level asm thunks (`nop; b _stub_*`) for
+  `_dyld_register_func_for_add_image`, `_dyld_register_func_for_remove_image`,
+  `method_getImplementation`, `class_getMethodImplementation`; rebind table
+  points those four symbols at the thunks.
+- `dylib/vesper/new_bypass.m`, `ImGuiDrawView.mm`, `new_bypass.h`: BUG-032
+  diagnostic logger and Diag tab removed; rebuilt from pre-BUG-032 baseline
+  `31a46c3` with BUG-033 variadic fix and owner-mode heal kept. Diagnostic-only
+  `write`/`mkdir`/`rmdir`/`rename`/`unlink` hooks dropped (rebind table 62
+  entries). No diag references remain.
+- One variable: anti-cheat hash/prologue remediation and diagnostic-surface
+  removal only.
+
+Status: FIXED-UNVERIFIED (CI green, device pending).
+
+Lesson: a length-range hash spoof is not a hash spoof; the exact slice length
+and the exact pristine digest must match, and every GOT replacement prologue
+must survive FairGuard's byte-pattern scan (`0xE8`-starting ARM64 `adrp`
+encodings included).
+
+Build record: commit `e023a4f` on `feat/injector-scaffold`; CI run
+`51840102012` green (payload job 1m26s, IPA job 1m45s); no warnings from
+`new_bypass.m`; `verify_ipa.py --deep --clean-copy --payload-name
+libFFRuntime.dylib` 29/29; undefined symbols system libraries only. Clean
+container digests recomputed from the IPA and matched the payload constants:
+UF `__TEXT` sha256 `b0858c22c0e8187d67e5e2988ba9fdc0d45ca815a4c31bd432d873b0c0c8a08a`,
+launcher `__TEXT` sha256 `4cae2622437cd12d8b0c7b958d38c74d9c9041f4f9bcd09bd1810605d930858b`.
+Release `fixed-1.135.1-bug035` asset `FreeFire-BlackSword-1.135.1.ipa`,
+size 626138630 bytes, sha256
+`70b97b0cdd53533262185646f96bdbe43849af059ce6b17c7f6c9a3912954f0f`.
