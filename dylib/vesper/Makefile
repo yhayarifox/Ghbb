@@ -11,7 +11,7 @@ BlackSword_FILES = new_bypass.m fishhook.c ImGuiDrawView.mm \
     Esp/JHDragView.m Esp/JHPP.m Esp/LoadView.mm \
     IMGUI/imgui.cpp IMGUI/imgui_draw.cpp IMGUI/imgui_tables.cpp \
     IMGUI/imgui_widgets.cpp IMGUI/imgui_impl_metal.mm \
-    hook/hook.c Helper/online_cfg.mm
+    hook/hook.c Helper/online_cfg.mm guest_reset.m
 
 BlackSword_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR) \
     -Wno-deprecated-declarations -Wno-unused-variable -Wno-unused-value \
@@ -28,7 +28,6 @@ BlackSword_LDFLAGS = JRMemory.framework/JRMemory -lc++ -lz \
 ADDITIONAL_CFLAGS = -fvisibility=hidden -Wno-error
 
 ifeq ($(GUEST_RESET),1)
-BlackSword_FILES += guest_reset.m
 BlackSword_CFLAGS += -DGUEST_RESET=1
 BlackSword_OBJCCFLAGS += -DGUEST_RESET=1
 endif

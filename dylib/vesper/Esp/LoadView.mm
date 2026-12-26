@@ -2,9 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import "new_bypass.h"
-#ifdef GUEST_RESET
 #import "guest_reset.h"
-#endif
 #include "Includes.h"
 #import "menuIcon.h"
 

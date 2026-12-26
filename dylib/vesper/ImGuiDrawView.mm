@@ -47,6 +47,7 @@ ImFont* pixel_big = {};
 ImFont* pixel_smol = {};
 #include "Helper/Obfuscate.h"
 #import "Helper/Hooks.h"
+#import "guest_reset.h"
 #import "IMGUI/zzz.h"
 #include <OpenGLES/ES2/gl.h>
 #include <OpenGLES/ES2/glext.h>
@@ -1523,7 +1524,12 @@ if (Vars.ShowGhostButton) {
                 if (ImGui::BeginTabItem(ICON_FA_COG " Setting"))
 {
     // هنا يمكنك إضافة عناصر واجهة المستخدم الخاصة بـ Settings
-    ImGui::Checkbox(ENCRYPT("Reset Guest"), &rsttk);
+    if (ImGui::Checkbox(ENCRYPT("Reset Guest"), &rsttk)) {
+        if (rsttk) {
+            bs_guest_reset_manual();
+            rsttk = false;
+        }
+    }
     ImGui::Text("Samwil King");
 
     if (ImGui::Button(ENCRYPT("Telegram"), ImVec2(120, 30)))
